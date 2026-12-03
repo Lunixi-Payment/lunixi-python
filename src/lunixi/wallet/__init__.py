@@ -2,7 +2,9 @@
 
 Reach it as ``client.wallet()``; see :class:`~lunixi.wallet.client.WalletClient`.
 Routes, fields and the ``Idempotency-Key`` rule come from one table,
-:data:`~lunixi.wallet.values.WALLET_ROUTES`.
+:data:`~lunixi.wallet.values.WALLET_ROUTES`. The customer's own portal routes
+(``client.wallet().portal(...)``, merchant-vouched session) come from
+:data:`~lunixi.wallet.portal_values.WALLET_PORTAL_ROUTES`.
 """
 
 from .client import (
@@ -10,6 +12,7 @@ from .client import (
     WalletBulkPayouts,
     WalletClient,
     WalletCorporate,
+    WalletCustomerSessions,
     WalletDeposits,
     WalletEndUsers,
     WalletFees,
@@ -21,17 +24,47 @@ from .client import (
     WalletTransfers,
     WalletWithdrawals,
 )
+from .customer_tokens import (
+    REFRESH_IN_PROGRESS_WAITS_MS,
+    InMemoryWalletCustomerTokenStore,
+    WalletCustomerTokenStore,
+)
+from .portal import WalletPortalClient
+from .portal_values import (
+    WALLET_PORTAL_ACTION_CODE_PATTERN,
+    WALLET_PORTAL_ACTION_KEY_PATTERN,
+    WALLET_PORTAL_AMOUNT_FIELDS,
+    WALLET_PORTAL_CONTACT_CHANGE_KEY_PATTERN,
+    WALLET_PORTAL_CONTACT_CODE_PATTERN,
+    WALLET_PORTAL_PHONE_VERIFICATION_KEY_PATTERN,
+    WALLET_PORTAL_ROUTES,
+)
 from .values import (
     AMOUNT_PATTERN,
+    UUID_PATTERN,
     WALLET_AMOUNT_FIELDS,
+    WALLET_CLIENT_INSTANCE_ID_PATTERN,
+    WALLET_CLIENT_LABEL_PATTERN,
+    WALLET_CUSTOMER_CONTACT_EMAIL_MAX,
+    WALLET_CUSTOMER_CONTACT_FIELDS,
+    WALLET_CUSTOMER_PASSWORD_POLICY_CODES,
     WALLET_IDEMPOTENCY_KEY_MAX,
+    WALLET_LOCALE_PATTERN,
     WALLET_NESTED_FIELDS,
     WALLET_QR_SCALE_MAX,
     WALLET_QR_SCALE_MIN,
     WALLET_ROUTES,
+    WALLET_SESSION_CODE_PATTERN,
     WalletAccountType,
     WalletBulkTargetType,
     WalletCorporateAccountStatus,
+    WalletCustomerAttachStatus,
+    WalletCustomerEnrollmentStatus,
+    WalletCustomerIdentityStatus,
+    WalletCustomerSessionDeliveryChannel,
+    WalletCustomerSessionErrorCode,
+    WalletCustomerSessionOtpPurpose,
+    WalletCustomerSessionRevokeReason,
     WalletEndUserStatus,
     WalletKycLevel,
     WalletOtpChannel,
@@ -54,6 +87,11 @@ __all__ = [
     "WalletPayments",
     "WalletQr",
     "WalletBulkPayouts",
+    "WalletCustomerSessions",
+    "WalletPortalClient",
+    "WalletCustomerTokenStore",
+    "InMemoryWalletCustomerTokenStore",
+    "REFRESH_IN_PROGRESS_WAITS_MS",
     "WalletAccountType",
     "WalletEndUserStatus",
     "WalletKycLevel",
@@ -62,6 +100,28 @@ __all__ = [
     "WalletQrImageFormat",
     "WalletBulkTargetType",
     "WalletCorporateAccountStatus",
+    "WalletCustomerSessionRevokeReason",
+    "WalletCustomerSessionDeliveryChannel",
+    "WalletCustomerSessionOtpPurpose",
+    "WalletCustomerEnrollmentStatus",
+    "WalletCustomerIdentityStatus",
+    "WalletCustomerAttachStatus",
+    "WalletCustomerSessionErrorCode",
+    "WALLET_CUSTOMER_PASSWORD_POLICY_CODES",
+    "WALLET_CUSTOMER_CONTACT_FIELDS",
+    "WALLET_CUSTOMER_CONTACT_EMAIL_MAX",
+    "WALLET_CLIENT_INSTANCE_ID_PATTERN",
+    "WALLET_CLIENT_LABEL_PATTERN",
+    "WALLET_LOCALE_PATTERN",
+    "WALLET_SESSION_CODE_PATTERN",
+    "UUID_PATTERN",
+    "WALLET_PORTAL_ROUTES",
+    "WALLET_PORTAL_AMOUNT_FIELDS",
+    "WALLET_PORTAL_ACTION_KEY_PATTERN",
+    "WALLET_PORTAL_ACTION_CODE_PATTERN",
+    "WALLET_PORTAL_PHONE_VERIFICATION_KEY_PATTERN",
+    "WALLET_PORTAL_CONTACT_CHANGE_KEY_PATTERN",
+    "WALLET_PORTAL_CONTACT_CODE_PATTERN",
     "WALLET_ROUTES",
     "WALLET_AMOUNT_FIELDS",
     "WALLET_NESTED_FIELDS",

@@ -293,18 +293,25 @@ def origin_url(value: str, allow_loopback_http: bool = False) -> str:
 #: The one panel family an API key reaches: the hosted customer-portal links of
 #: subscriptions. Every other ``/api/panel/`` path stays refused.
 PANEL_API_PREFIXES = ("/api/panel/v1/subscriptions/portal/",)
+#: The wallet customer portal (``wallet().portal(...)``): customer Bearer token plus the signature.
+PORTAL_API_PREFIXES = ("/api/portal/v1/wallet/",)
 
 
 def gateway_path(value: str) -> str:
     if (
         not isinstance(value, str)
-        or not (value.startswith("/api/v1/") or value.startswith(PANEL_API_PREFIXES))
+        or not (
+            value.startswith("/api/v1/")
+            or value.startswith(PANEL_API_PREFIXES)
+            or value.startswith(PORTAL_API_PREFIXES)
+        )
         or value.startswith("//")
         or "\\" in value
         or any(ord(c) <= 32 or ord(c) >= 127 for c in value)
     ):
         raise ConfigurationError(
-            "Path must remain under /api/v1/ (or the subscription portal panel routes) "
+            "Path must remain under /api/v1/ (or the subscription portal panel routes, "
+            "or the wallet customer portal) "
             "on the configured origin."
         )
     u = urlsplit(value)

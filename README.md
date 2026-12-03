@@ -84,6 +84,8 @@ Basket items accept the optional `productCategory` on each entry: the Lunixi pro
 | `get(payment_id)`, `list(**filters)` | GET `/api/v1/payments/{id}`, `/api/v1/payments` |
 | `capture(id, amount, idempotency_key=...)` | POST `/api/v1/payments/{id}/capture` |
 | `refund(id, amount, idempotency_key=..., reason=...)` | POST `/api/v1/payments/{id}/refund` |
+| `refund_to_wallet(id, amount=?, reason=?, program_id=?, customer_id=?, idempotency_key=...)` | POST `/api/v1/payments/{id}/refund-to-wallet` (signed, `payment:refund-to-wallet`; a captured LIVE payment to the buyer's wallet; `customer_id` = STRONG match, else the order's phone = WEAK; no wallet user → card; marketplace / split refused) |
+| `refund_to_wallet_eligibility(id, customer_id=?, program_id=?)` | POST `/api/v1/payments/{id}/refund-to-wallet/eligibility` (signed, read-only, no key) → `eligible`, `matchedBy`, `matchStrength`, `maskedTarget`, `defaultDestination` (`CARD`), `reason` |
 | `void(id, idempotency_key=...)` | POST `/api/v1/payments/{id}/void` |
 | `list_payment_methods(payment_method=None)`, `methods(payment_method=None)` | GET `/api/v1/payments/methods[?paymentMethod=]`, signed |
 | `direct_method_payment(DirectMethodPaymentRequest(...), idempotency_key=...)` | POST `/api/v1/payments/direct/payment`, signed |
@@ -237,6 +239,93 @@ wallet.transfers.complete_w2w(
 ```
 
 Every call is checked against one route table, `WALLET_ROUTES`: an unknown field or filter, a missing required field, an amount that is not a minor-unit digit string (`"12550"`, never `125.5` or `12550`), or a missing `Idempotency-Key` on a route that requires one raises `ConfigurationError` before anything is sent. The `complete_*` calls put `operationId` into the body themselves. Lists return a `Page`; `iterate()` follows the cursor. `qr.image(qr_id, format="png", scale=4)` returns the image as `BinaryResponse`. Bulk payouts are maker-checker: the approving key must differ from the creating key.
+
+### Customer session on your site (merchant-vouched)
+
+Your customers can use their wallet on your site without a separate wallet login. Your signature stands in for the password on first activation, never for the code: the session opens only when the customer types the code sent to the e-mail address you pinned when you created them. The key needs `wallet:program:read`, `wallet:enduser:read`, `wallet:enduser:manage` and `wallet:customer-session:create`; a missing one is always 403 `auth.permission.forbidden`. Do not give this key money permissions: the customer's money moves only through the session.
+
+1. Create the end user with `customer_contact={"email": ...}` (requires `external_customer_id` and `account_type="PERSONAL"`). The address is pinned: another one later is 409 `WALLET_CUSTOMER_CONTACT_PINNED`. When the answer's `enrollment.status` is `LINKED_EXISTING`, the customer already had a verified wallet identity with this phone: codes go to that identity's own address and `start()` needs their wallet `password`.
+2. `start()` sends the code; the platform picks the channel (EMAIL or SMS). An ACTIVE customer also sends `password`.
+3. `complete()` with the code (and `new_password` on first activation, when `passwordSetupRequired` is true) returns the tokens; store them.
+4. Call the customer's portal routes through `client.wallet().portal()`.
+
+```python
+target = {
+    "program_id": program_id,
+    "external_customer_id": str(user.id),
+    "client_instance_id": installation_id,   # stable per installation: [A-Za-z0-9._:-], 8-128
+}
+sessions = client.wallet().customer_sessions
+challenge = sessions.start(
+    **target, client_label="Mağaza: example.com", locale="tr",
+    idempotency_key=f"ms-start-{user.id}-{attempt_id}",
+    end_user_ip=request_ip,                  # optional signal
+)
+tokens = sessions.complete(
+    **target, challenge_id=challenge["challengeId"], code=code,
+    new_password=new_password,               # only when challenge["passwordSetupRequired"]
+)
+
+portal = client.wallet().portal(f"{program_id}:{user.id}", token_store)
+portal.save_session(tokens)
+balances = portal.get_balances()
+```
+
+Every portal call carries `Authorization: Bearer <accessToken>` and your Ed25519 signature; a token copied out of your database is useless without your private key. The access token is refreshed before it expires (and once after a 401 `AUTH_CUSTOMER_SESSION_INVALID`), one refresh at a time per customer: a refresh token sent twice revokes the whole session (`AUTH_REFRESH_REUSED`).
+
+`token_store` implements `get(customer_key)`, `set(customer_key, record)` and `delete(customer_key)`; `record` is `{"accessToken", "refreshToken", "sessionId", "expiresAt", "refreshExpiresAt"}` (epoch seconds; the same keys as the other Lunixi SDKs). Encrypt it at rest. When more than one process shares the store (several workers), also implement `with_lock(customer_key, work)` so two processes never refresh the same session at once. `InMemoryWalletCustomerTokenStore` is for tests and single-process servers.
+
+Money moves in two steps; when the operation asks for a step-up, the customer confirms it with their wallet password and a code bound to that operation:
+
+```python
+started = portal.initiate_w2w(
+    source_wallet_account_id=account_id, destination_wallet_no="5810763412",
+    amount="12550", currency="TRY", idempotency_key=f"w2w-{transfer_id}",
+)
+trusted = None
+if started.get("stepUpRequired"):
+    step_up_attempt = f"su_{transfer_id}"
+    step_up = portal.start_operation_step_up(
+        started["operationId"], password=password, idempotency_key=step_up_attempt
+    )
+    trusted = portal.verify_operation_step_up(
+        started["operationId"], challenge_id=step_up["otpChallengeId"], code=code
+    )["trustedActionToken"]
+portal.complete_w2w(
+    started["operationId"], integrity_hash=started["integrityHash"], nonce=started["nonce"],
+    trusted_action_token=trusted, idempotency_key=f"w2w-complete-{transfer_id}",
+)
+```
+
+Errors: `WalletCustomerSessionExpiredError` and `WalletCustomerRefreshReusedError` have `session_ended=True` (the stored tokens are deleted; start a new session), `WalletCustomerSessionBindingError` means the call was signed by another key than the one that opened the session, `WalletCustomerSessionNotIssuedError` (503 on `complete`) means the code was consumed without a session: start again. `WalletCustomerUpstreamError` (502 `AUTH_UPSTREAM_ERROR`) is a service error: the SDK sends the customer session calls once and does not retry it; repeat the same call a little later without changing it. A password policy refusal of `new_password` (422, `WALLET_CUSTOMER_PASSWORD_POLICY_CODES`) does not consume the code: ask for another password and complete again. Every code the routes return is in `WalletCustomerSessionErrorCode`.
+
+Revoke an installation's access with `sessions.revoke(**target, reason=...)` when the user is deleted, the wallet is detached or the user's e-mail or password changes — not on logout (`portal.forget_session()` only deletes your stored tokens). It is idempotent: on `WalletCustomerRevokeIncompleteError` send the same call again.
+
+Before the platform sends codes by SMS, the customer's phone must be verified: `portal.start_phone_verification(locale="tr")` sends an SMS code (or answers `phoneVerified: true` when it already is) and `portal.complete_phone_verification(challenge_id=..., code=...)` confirms it.
+
+The customer can change the wallet's e-mail address (where the codes go) with the wallet password and a code to each address. Completion ends the customer's sessions: the stored tokens are deleted and the customer signs in again.
+
+```python
+change = portal.start_email_change(
+    new_email=new_email,
+    password=password,
+    locale="tr",
+    idempotency_key=f"email-change-{user.id}-{attempt}",  # required, 16-64 of [A-Za-z0-9_-]
+)
+# code sent to the current address (change["destinationMasked"])
+portal.verify_current_email_change(change["changeId"], code=current_code)
+# code sent to the new address
+done = portal.complete_email_change(change["changeId"], code=new_code)
+# done["reauthRequired"] is True -> portal.has_session() is False; start a new session
+```
+
+`resend_email_change(change_id)` sends the current phase's code again and `get_email_change(change_id)` reads the request. Only the session that started the change can continue it.
+
+Pass the customer's IP when you create the portal client for a request; it is sent on every portal call as `X-Lunixi-End-User-Ip` (a signal for 3-D Secure and fraud checks, not signed):
+
+```python
+portal = client.wallet().portal(customer_key, token_store, end_user_ip=request.remote_addr)
+```
 
 ## Bank accounts, transfers and currency exchange
 

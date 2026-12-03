@@ -80,6 +80,15 @@ from .promissory_note_values import (
     require_document_locale,
     require_serial_numbers,
 )
+from .refund_to_wallet_values import (
+    REFUND_TO_WALLET_ELIGIBILITY_FIELDS,
+    REFUND_TO_WALLET_FIELDS,
+    WALLET_PARTIAL_REFUND_UNSUPPORTED,
+    RefundToWalletEligibilityReason,
+    RefundToWalletMatchedBy,
+    RefundToWalletMatchStrength,
+    refund_to_wallet_body,
+)
 from .routing_pin_values import (
     LIST_PAYMENT_CONNECTIONS_OPTIONS,
     PAYMENT_CONNECTION_FIELDS,
@@ -184,6 +193,12 @@ __all__ = [
     "LIST_SPLIT_PAYMENTS_FILTERS",
     "SPLIT_IDEMPOTENCY_KEY_MAX_LENGTH",
     "PaymentConnectionsClient",
+    "REFUND_TO_WALLET_FIELDS",
+    "REFUND_TO_WALLET_ELIGIBILITY_FIELDS",
+    "WALLET_PARTIAL_REFUND_UNSUPPORTED",
+    "RefundToWalletMatchStrength",
+    "RefundToWalletMatchedBy",
+    "RefundToWalletEligibilityReason",
     "RoutingPin",
     "RoutingPinMode",
     "RoutingPinOutcome",
@@ -555,6 +570,51 @@ class PaymentsClient:
         return self._refund(
             _BASE + "/" + identifier(payment_id) + "/refund", amount, idempotency_key, reason
         )
+
+    def refund_to_wallet(
+        self,
+        payment_id: str,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: str,
+        **fields: Any,
+    ) -> dict[str, Any]:
+        """Refunds a captured LIVE payment to the buyer's wallet in your wallet program instead of the card.
+
+        ``POST /payments/{id}/refund-to-wallet`` (permission
+        ``payment:refund-to-wallet``, signed; ``idempotency_key`` required).
+        Fields (a mapping or keywords, camelCase or snake_case), only
+        :data:`REFUND_TO_WALLET_FIELDS`: ``amount`` (positive minor-unit string;
+        omit it to refund the remaining refundable amount), ``reason``,
+        ``programId`` (omit when you run a single program), ``customerId`` (your
+        own id of the buyer — a STRONG match; without it only the phone on the
+        order is tried, a WEAK match). When no wallet user is found the refund
+        goes to the card. Marketplace / split payments are refused. A payment
+        paid WITH the wallet is refunded with :meth:`refund` and only in full
+        (:data:`WALLET_PARTIAL_REFUND_UNSUPPORTED`).
+        """
+        path = _BASE + "/" + identifier(payment_id) + "/refund-to-wallet"
+        body = refund_to_wallet_body(request, fields, REFUND_TO_WALLET_FIELDS, "refund_to_wallet")
+        key = _required_key(idempotency_key, "refund_to_wallet")
+        return self._api.request("POST", path, body or None, step_up=True, idempotency_key=key)
+
+    def refund_to_wallet_eligibility(
+        self, payment_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> dict[str, Any]:
+        """Read-only: can :meth:`refund_to_wallet` be offered for this payment, to whom (masked), how strong the match is.
+
+        ``POST /payments/{id}/refund-to-wallet/eligibility`` (same permission,
+        signed, no key; a POST keeps ``customerId`` out of URLs and logs).
+        Fields: only :data:`REFUND_TO_WALLET_ELIGIBILITY_FIELDS` (``customerId``,
+        ``programId``). Answer ``data``: ``{eligible, matchedBy, matchStrength,
+        maskedTarget, defaultDestination: "CARD", reason}``. Nothing moves: the
+        refund goes to the card unless :meth:`refund_to_wallet` is called.
+        """
+        path = _BASE + "/" + identifier(payment_id) + "/refund-to-wallet/eligibility"
+        body = refund_to_wallet_body(
+            request, fields, REFUND_TO_WALLET_ELIGIBILITY_FIELDS, "refund_to_wallet_eligibility"
+        )
+        return self._api.request("POST", path, body, step_up=True)
 
     def void(self, payment_id: str, *, idempotency_key: str) -> dict[str, Any]:
         """Voids an authorized-but-uncaptured payment (``POST /payments/{id}/void``, signed).

@@ -29,6 +29,13 @@ __all__ = [
     "PhysicalPosCardDataRejectedError",
     "PhysicalPosRateLimitError",
     "PhysicalPosOutcomeUnknownError",
+    "WalletCustomerSessionError",
+    "WalletCustomerSessionBindingError",
+    "WalletCustomerRefreshReusedError",
+    "WalletCustomerSessionExpiredError",
+    "WalletCustomerSessionNotIssuedError",
+    "WalletCustomerRevokeIncompleteError",
+    "WalletCustomerUpstreamError",
 ]
 
 
@@ -239,3 +246,88 @@ class PhysicalPosOutcomeUnknownError(ApiError):
     def __init__(self, message: str, *, retry_after: Optional[int] = None, **kwargs: Any) -> None:
         super().__init__(message, **kwargs)
         self.retry_after = retry_after
+
+
+class WalletCustomerSessionError(ApiError):
+    """Wallet customer session (merchant-vouched).
+
+    Raised by ``wallet().customer_sessions`` and by the portal calls made with
+    its tokens (``wallet().portal(...)``).
+
+    Attributes:
+        session_ended: ``True`` when the session can no longer be used and the
+            customer has to start a new one (``customer_sessions.start``);
+            through ``wallet().portal()`` the stored tokens of
+            ``customer_key`` are already deleted then.
+        customer_key: The portal's customer key, when the error came through
+            a portal client.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        session_ended: bool = False,
+        customer_key: Optional[str] = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(message, **kwargs)
+        self.session_ended = bool(session_ended)
+        self.customer_key = customer_key
+
+
+class WalletCustomerSessionBindingError(WalletCustomerSessionError):
+    """401 ``AUTH_SESSION_BINDING_MISMATCH`` / ``AUTH_SESSION_BINDING_REQUIRED``.
+
+    The request was signed by another key or tenant than the one that opened
+    the session. The session is not burned (``session_ended`` is ``False``);
+    the request was made with the wrong key.
+    """
+
+
+class WalletCustomerRefreshReusedError(WalletCustomerSessionError):
+    """401 ``AUTH_REFRESH_REUSED``: a refresh token that was already rotated was sent again.
+
+    The gateway has revoked the whole session; start a new one.
+    """
+
+
+class WalletCustomerSessionExpiredError(WalletCustomerSessionError):
+    """The session can no longer be used.
+
+    Expired, revoked, refresh token invalid, re-authentication required, or no
+    session is stored for the customer (``status_code`` 0). Start a new session.
+    """
+
+
+class WalletCustomerSessionNotIssuedError(ServiceUnavailableError):
+    """503 ``WALLET_CUSTOMER_SESSION_NOT_ISSUED``: the code was consumed but no session was opened.
+
+    Do not retry the completion; start a new session.
+    """
+
+    CODE = "WALLET_CUSTOMER_SESSION_NOT_ISSUED"
+
+
+class WalletCustomerRevokeIncompleteError(ServiceUnavailableError):
+    """503 ``WALLET_CUSTOMER_REVOKE_INCOMPLETE``: the revocation was recorded but did not finish.
+
+    Send the same ``revoke()`` again (it is idempotent: an already revoked
+    installation answers 200).
+    """
+
+    CODE = "WALLET_CUSTOMER_REVOKE_INCOMPLETE"
+
+
+class WalletCustomerUpstreamError(WalletCustomerSessionError):
+    """502 ``AUTH_UPSTREAM_ERROR`` on a customer session route: a service error.
+
+    The auth service answered with a code outside the contract; the gateway
+    returns no detail (the raw code is in its server log). The SDK does not
+    retry it (``retryable`` is ``False``) and the session is not ended
+    (``session_ended`` is ``False``; through the portal the stored tokens are
+    kept). Do not change the request; the same call may succeed a little later.
+    """
+
+    CODE = "AUTH_UPSTREAM_ERROR"
+    retryable = False

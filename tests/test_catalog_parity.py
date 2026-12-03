@@ -252,6 +252,7 @@ def test_value_set_matches_the_catalog(product, group, values):
 def test_the_route_tables_were_read():
     assert {group for _, group, _ in node_groups("routes")} == {
         "WALLET_ROUTES",
+        "WALLET_PORTAL_ROUTES",
         "BANK_TRANSFER_ROUTES",
         "SANCTION_ROUTES",
         "SUBSCRIPTION_ROUTES",

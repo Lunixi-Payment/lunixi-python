@@ -25,11 +25,15 @@ mapping or as keyword arguments, in camelCase or snake_case.
 
 Single-record answers are the envelope's ``data``; list calls return a
 :class:`~lunixi.http.envelope.Page`.
+
+Customer sessions: ``customer_sessions`` opens a merchant-vouched session for
+an end user created with ``customerContact`` (permission
+``wallet:customer-session:create``); :meth:`WalletClient.portal` then calls the
+customer's own portal routes with that session.
 """
 
 from __future__ import annotations
 
-import re
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional
 
 from .._routes import (
@@ -39,16 +43,23 @@ from .._routes import (
     fill_path,
     merge_request,
     paginate,
-    wire_fields,
 )
 from ..api_client import ApiClient, BinaryResponse
-from ..errors import ConfigurationError
+from ..errors import ApiError, ConfigurationError
 from ..http.envelope import Page, page_info_of
-from ..validation import amount_minor
+from ._checks import (
+    apply_rules,
+    check_customer_contact,
+    check_fields,
+    pick_query,
+    require_amount,
+    require_end_user_ip,
+    require_idempotency_key,
+)
+from .customer_tokens import WalletCustomerTokens, to_customer_session_error
+from .portal import DEFAULT_REFRESH_SKEW_SECONDS, WalletPortalClient
 from .values import (
-    AMOUNT_PATTERN,
     WALLET_AMOUNT_FIELDS,
-    WALLET_IDEMPOTENCY_KEY_MAX,
     WALLET_NESTED_FIELDS,
     WALLET_QR_SCALE_MAX,
     WALLET_QR_SCALE_MIN,
@@ -71,9 +82,10 @@ __all__ = [
     "WalletPayments",
     "WalletQr",
     "WalletBulkPayouts",
+    "WalletCustomerSessions",
+    "WalletPortalClient",
 ]
 
-_AMOUNT = re.compile(AMOUNT_PATTERN)
 _IMAGE_ACCEPT = "image/svg+xml, image/png, application/json"
 
 Call = Callable[..., Any]
@@ -90,8 +102,9 @@ class WalletClient:
             params: Optional[Mapping[str, Any]] = None,
             body: Optional[Mapping[str, Any]] = None,
             idempotency_key: Optional[str] = None,
+            **extra: Any,
         ) -> Any:
-            return invoke(api, route, params, body, idempotency_key)
+            return invoke(api, route, params, body, idempotency_key, **extra)
 
         self.programs = WalletPrograms(call)
         self.end_users = WalletEndUsers(call)
@@ -106,10 +119,44 @@ class WalletClient:
         self.payments = WalletPayments(call)
         self.qr = WalletQr(call)
         self.bulk_payouts = WalletBulkPayouts(call)
+        self.customer_sessions = WalletCustomerSessions(call)
+        # One refresher per client: the single-flight lock is per customer
+        # across every portal client this LunixiClient hands out.
+        self._customer_tokens = WalletCustomerTokens(self.customer_sessions.refresh)
 
     def ping(self) -> Any:
         """Checks the key reaches the wallet (signature, product, a ``wallet:*:manage`` permission)."""
         return data_of(invoke(self._api, "ping"))
+
+    def portal(
+        self,
+        customer_key: str,
+        token_store: Any,
+        *,
+        refresh_skew_seconds: int = DEFAULT_REFRESH_SKEW_SECONDS,
+        end_user_ip: Optional[str] = None,
+    ) -> WalletPortalClient:
+        """The customer's own portal routes (``/api/portal/v1/wallet/me/*``) with a merchant-vouched session.
+
+        Every call carries ``Authorization: Bearer <accessToken>`` and the
+        Ed25519 signature of this client's key (the key that opened the
+        session). ``customer_key`` names the customer in ``token_store`` (for
+        example ``f"{program_id}:{external_customer_id}"``); ``token_store``
+        keeps the session tokens (``get`` / ``set`` / ``delete``, optional
+        ``with_lock``; encrypted at rest by you). The access token is refreshed
+        when it is about to expire or the gateway reports it expired, one
+        refresh at a time per customer. ``end_user_ip`` (the customer's IP as
+        your server saw it, IPv4 or IPv6) is sent on every portal call as
+        ``X-Lunixi-End-User-Ip``, a signal only (3-D Secure, fraud).
+        """
+        return WalletPortalClient(
+            self._api,
+            self._customer_tokens,
+            customer_key,
+            token_store,
+            refresh_skew_seconds=refresh_skew_seconds,
+            end_user_ip=end_user_ip,
+        )
 
 
 class _Section:
@@ -613,6 +660,156 @@ class WalletBulkPayouts(_Section):
         return data_of(self._call("retryFailedBulkPayout", {"batchId": batch_id}))
 
 
+class WalletCustomerSessions(_Section):
+    """Merchant-vouched customer session (``/api/v1/wallet/customer-sessions``).
+
+    The end user must have been created with ``customerContact`` (else 409
+    ``WALLET_CUSTOMER_NOT_ENROLLED``). The code goes to that pinned contact
+    over the channel the platform picks; your signature replaces the password
+    on first activation, never the code. The key needs
+    ``wallet:customer-session:create`` and ``wallet:enduser:read``; a missing
+    one is always 403 ``auth.permission.forbidden`` (body ``required``,
+    ``missing``).
+
+    1. :meth:`start` sends the code and returns ``{challengeId,
+       destinationMasked, deliveryChannel, expiresAt, codeLength,
+       resendAvailableAt, passwordSetupRequired, otpPurpose}``. An ACTIVE
+       customer sends ``password`` (the wallet password): signing in again, or
+       an end user whose enrollment answered ``LINKED_EXISTING``.
+    2. :meth:`complete` with the code (and ``newPassword`` when
+       ``passwordSetupRequired``) returns the tokens. Store them with
+       ``client.wallet().portal(customer_key, token_store).save_session(result)``.
+    3. :meth:`refresh` rotates them; the portal does it for you, one at a time
+       per customer (a reused refresh token revokes the session).
+    4. :meth:`revoke` ends this installation's access (user deleted, wallet
+       detached, credentials changed) — not on logout.
+
+    ``end_user_ip`` is sent as ``X-Lunixi-End-User-Ip`` (a signal only). A 401
+    of these routes is a verdict on the request (wrong password, binding), so
+    it is never answered by re-sending. Every call is sent once, without the
+    transport's automatic retry: a 502 ``AUTH_UPSTREAM_ERROR``
+    (:class:`~lunixi.errors.WalletCustomerUpstreamError`) is a service error
+    the SDK does not retry; repeat the same call yourself later (``start`` /
+    ``resend`` with the same ``idempotency_key``).
+    """
+
+    def start(
+        self,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        end_user_ip: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Sends the code to the pinned contact. The ``idempotency_key`` is required."""
+        body = merge_request(request, fields)
+        return data_of(
+            self._session("startCustomerSession", None, body, idempotency_key, end_user_ip)
+        )
+
+    def resend(
+        self,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        end_user_ip: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Sends the same challenge's code again (``resendAvailableAt`` tells when)."""
+        body = merge_request(request, fields)
+        return data_of(
+            self._session("resendCustomerSession", None, body, idempotency_key, end_user_ip)
+        )
+
+    def complete(
+        self,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        end_user_ip: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Consumes the code. Sent once, never retried: the code is consumed on the first answer.
+
+        503 ``WALLET_CUSTOMER_SESSION_NOT_ISSUED``
+        (:class:`~lunixi.errors.WalletCustomerSessionNotIssuedError`) = no
+        session was opened; start again.
+        """
+        body = merge_request(request, fields)
+        return data_of(
+            self._session("completeCustomerSession", None, body, idempotency_key, end_user_ip)
+        )
+
+    def refresh(
+        self,
+        refresh_token: str,
+        *,
+        end_user_ip: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> Any:
+        """Rotates the tokens; signed with the key that opened the session.
+
+        Sent once: re-sending a refresh token the gateway already rotated
+        revokes the session
+        (:class:`~lunixi.errors.WalletCustomerRefreshReusedError`). Prefer the
+        portal client, which serialises refreshes per customer. The route takes
+        no ``Idempotency-Key`` (one given is refused before sending).
+        """
+        body = {"refreshToken": refresh_token}
+        return data_of(
+            self._session("refreshCustomerSession", None, body, idempotency_key, end_user_ip)
+        )
+
+    def revoke(
+        self,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        end_user_ip: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """``{revoked: True}`` for ``programId``, ``externalCustomerId``, ``clientInstanceId``, optional ``reason``.
+
+        ``reason``: :class:`~lunixi.wallet.values.WalletCustomerSessionRevokeReason`
+        (default ``WALLET_DETACHED``). Only this installation's device and its
+        sessions are revoked; the wallet link stays. Idempotent: 503
+        ``WALLET_CUSTOMER_REVOKE_INCOMPLETE``
+        (:class:`~lunixi.errors.WalletCustomerRevokeIncompleteError`) = send the
+        same call again. The target travels in the query (``DELETE``, no body);
+        the route takes no ``Idempotency-Key`` (one given is refused).
+        """
+        query = merge_request(request, fields)
+        params = {"query": query}
+        return data_of(
+            self._session("revokeCustomerSession", params, None, idempotency_key, end_user_ip)
+        )
+
+    def _session(
+        self,
+        route_name: str,
+        params: Optional[Mapping[str, Any]],
+        body: Optional[Mapping[str, Any]],
+        idempotency_key: Optional[str],
+        end_user_ip: Optional[str],
+    ) -> Any:
+        """A customer session route: sent once, no 401 re-authentication; typed session errors."""
+        try:
+            return self._call(
+                route_name,
+                params,
+                body,
+                idempotency_key,
+                end_user_ip=end_user_ip,
+                reauth=False,
+                max_retries=0,
+            )
+        except ApiError as error:
+            typed = to_customer_session_error(error)
+            if typed is error:
+                raise
+            raise typed from error
+
+
 # ── the caller ───────────────────────────────────────────────────────────────
 
 
@@ -622,32 +819,56 @@ def invoke(
     params: Optional[Mapping[str, Any]] = None,
     body: Optional[Mapping[str, Any]] = None,
     idempotency_key: Optional[str] = None,
+    *,
+    end_user_ip: Optional[str] = None,
+    reauth: bool = True,
+    max_retries: Optional[int] = None,
 ) -> Any:
-    """Sends one route of :data:`WALLET_ROUTES`, signed, after checking the call against it."""
+    """Sends one route of :data:`WALLET_ROUTES`, signed, after checking the call against it.
+
+    ``end_user_ip`` is sent as ``X-Lunixi-End-User-Ip``; ``reauth=False`` turns
+    the 401 re-authentication off; ``max_retries=0`` sends the call once.
+    """
     route = WALLET_ROUTES[route_name]
     params = params or {}
     path = fill_path(route["path"], params)
     query = pick_query(route_name, route, params["query"]) if "query" in params else {}
-    has_body = route["method"] != "GET" and ("required" in route or "optional" in route)
+    has_body = route["method"] not in ("GET", "DELETE") and (
+        "required" in route or "optional" in route
+    )
     payload = check_body(route_name, route, body if body is not None else {}) if has_body else None
     key: Optional[str] = None
     if route["idempotencyKey"]:
         key = require_idempotency_key(route_name, idempotency_key)
     elif idempotency_key is not None:
-        raise ConfigurationError(f"{route_name} does not take an Idempotency-Key.")
+        if not route.get("idempotencyKeyOptional"):
+            raise ConfigurationError(f"{route_name} does not take an Idempotency-Key.")
+        key = require_idempotency_key(route_name, idempotency_key)
+    ip = require_end_user_ip(end_user_ip) if end_user_ip is not None else None
     if route.get("binary"):
         return api.request_binary(
             route["method"], path, query=query or None, step_up=True, accept=_IMAGE_ACCEPT
         )
     return api.request(
-        route["method"], path, payload, query=query or None, step_up=True, idempotency_key=key
+        route["method"],
+        path,
+        payload,
+        query=query or None,
+        step_up=True,
+        idempotency_key=key,
+        max_retries=max_retries,
+        reauth=reauth,
+        end_user_ip=ip,
     )
 
 
 def check_body(route_name: str, route: Mapping[str, Any], body: Any) -> Dict[str, Any]:
-    """The wire body: known fields only, required fields present, amounts as digit strings."""
+    """The wire body: known fields only, required fields present, field rules, amounts as digit strings."""
     required = route.get("required", ())
-    plain = _fields(route_name, body, required, route.get("optional", ()))
+    plain = check_fields(route_name, body, required, route.get("optional", ()))
+    rules = route.get("rules")
+    if rules:
+        plain = apply_rules(route_name, rules, plain)
     for field in WALLET_AMOUNT_FIELDS:
         if field in plain:
             plain[field] = require_amount(f"{route_name}.{field}", plain[field])
@@ -655,20 +876,8 @@ def check_body(route_name: str, route: Mapping[str, Any], body: Any) -> Dict[str
     if nested is not None:
         list_field = nested["field"]
         plain[list_field] = _rows(f"{route_name}.{list_field}", nested, plain.get(list_field))
-    return plain
-
-
-def _fields(label: str, value: Any, required: Any, optional: Any) -> Dict[str, Any]:
-    plain = compact(wire_fields(value, label))
-    allowed = (*required, *optional)
-    unknown = [key for key in plain if key not in allowed]
-    if unknown:
-        raise ConfigurationError(
-            f"{label} does not accept {', '.join(unknown)} (the gateway rejects unknown fields)."
-        )
-    missing = [key for key in required if plain.get(key) is None or plain.get(key) == ""]
-    if missing:
-        raise ConfigurationError(f"{label} requires {', '.join(missing)}.")
+    if "customerContact" in plain:
+        plain["customerContact"] = check_customer_contact(route_name, plain)
     return plain
 
 
@@ -677,45 +886,11 @@ def _rows(label: str, spec: Mapping[str, Any], rows: Any) -> List[Dict[str, Any]
         raise ConfigurationError(f"{label} must be a non-empty list.")
     checked = []
     for index, row in enumerate(rows):
-        plain = _fields(f"{label}[{index}]", row, spec["required"], spec["optional"])
+        plain = check_fields(f"{label}[{index}]", row, spec["required"], spec["optional"])
         if "amount" in plain:
             plain["amount"] = require_amount(f"{label}[{index}].amount", plain["amount"])
         checked.append(plain)
     return checked
-
-
-def pick_query(route_name: str, route: Mapping[str, Any], filters: Any) -> Dict[str, Any]:
-    allowed = route.get("query", ())
-    given = compact(wire_fields(filters, f"{route_name} filters"))
-    unknown = [key for key in given if key not in allowed]
-    if unknown:
-        raise ConfigurationError(
-            f"{route_name} does not accept the filter(s) {', '.join(unknown)}."
-        )
-    return {key: given[key] for key in allowed if key in given}
-
-
-def require_amount(label: str, value: Any) -> str:
-    """Minor units only, as a canonical digit string; a number or a decimal is refused."""
-    if not isinstance(value, str) or not _AMOUNT.match(value):
-        raise ConfigurationError(
-            f'{label} must be minor units as a digit string (e.g. "12550" for 125.50).'
-        )
-    return amount_minor(value)
-
-
-def require_idempotency_key(route_name: str, key: Any) -> str:
-    value = key.strip() if isinstance(key, str) else ""
-    if not value:
-        raise ConfigurationError(
-            f"A stable Idempotency-Key is required for {route_name}. "
-            "Reuse the same key when retrying the same operation."
-        )
-    if len(value) > WALLET_IDEMPOTENCY_KEY_MAX or any(ord(c) < 32 or ord(c) > 126 for c in value):
-        raise ConfigurationError(
-            f"Idempotency-Key must be 1-{WALLET_IDEMPOTENCY_KEY_MAX} printable ASCII characters."
-        )
-    return value
 
 
 def with_operation_id(operation_id: str, body: Dict[str, Any]) -> Dict[str, Any]:

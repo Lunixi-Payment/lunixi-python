@@ -11,6 +11,7 @@ runs with ``forbidNonWhitelisted``, so an unknown body key is a 400).
 
 from __future__ import annotations
 
+import re
 from types import MappingProxyType
 from typing import Any, Mapping
 
@@ -25,6 +26,14 @@ __all__ = [
     "WalletQrImageFormat",
     "WalletBulkTargetType",
     "WalletCorporateAccountStatus",
+    "WalletCustomerSessionRevokeReason",
+    "WalletCustomerSessionDeliveryChannel",
+    "WalletCustomerSessionOtpPurpose",
+    "WalletCustomerEnrollmentStatus",
+    "WalletCustomerIdentityStatus",
+    "WalletCustomerAttachStatus",
+    "WalletCustomerSessionErrorCode",
+    "WALLET_CUSTOMER_PASSWORD_POLICY_CODES",
     "WALLET_ROUTES",
     "WALLET_AMOUNT_FIELDS",
     "WALLET_NESTED_FIELDS",
@@ -32,6 +41,13 @@ __all__ = [
     "WALLET_QR_SCALE_MIN",
     "WALLET_QR_SCALE_MAX",
     "AMOUNT_PATTERN",
+    "UUID_PATTERN",
+    "WALLET_CLIENT_INSTANCE_ID_PATTERN",
+    "WALLET_CLIENT_LABEL_PATTERN",
+    "WALLET_LOCALE_PATTERN",
+    "WALLET_SESSION_CODE_PATTERN",
+    "WALLET_CUSTOMER_CONTACT_FIELDS",
+    "WALLET_CUSTOMER_CONTACT_EMAIL_MAX",
 ]
 
 
@@ -89,6 +105,139 @@ class WalletCorporateAccountStatus:
     ALL = (ACTIVE, ARCHIVED)
 
 
+class WalletCustomerSessionRevokeReason:
+    """``reason`` of a customer session revoke (``customer_sessions.revoke``)."""
+
+    USER_DELETED = "USER_DELETED"
+    WALLET_DETACHED = "WALLET_DETACHED"
+    CREDENTIALS_CHANGED = "CREDENTIALS_CHANGED"
+    ALL = (USER_DELETED, WALLET_DETACHED, CREDENTIALS_CHANGED)
+
+
+class WalletCustomerSessionDeliveryChannel:
+    """Where the session code was sent (information only; the merchant does not choose it)."""
+
+    EMAIL = "EMAIL"
+    SMS = "SMS"
+    ALL = (EMAIL, SMS)
+
+
+class WalletCustomerSessionOtpPurpose:
+    """``MERCHANT_LOGIN`` = first activation; ``LOGIN`` / ``DEVICE_VERIFY`` = an active customer signing in again."""
+
+    MERCHANT_LOGIN = "MERCHANT_LOGIN"
+    LOGIN = "LOGIN"
+    DEVICE_VERIFY = "DEVICE_VERIFY"
+    ALL = (MERCHANT_LOGIN, LOGIN, DEVICE_VERIFY)
+
+
+class WalletCustomerEnrollmentStatus:
+    """``enrollment.status`` of a create-end-user answer that carried ``customerContact``."""
+
+    CREATED = "CREATED"
+    ALREADY_ENROLLED = "ALREADY_ENROLLED"
+    LINKED_EXISTING = "LINKED_EXISTING"
+    ALL = (CREATED, ALREADY_ENROLLED, LINKED_EXISTING)
+
+
+class WalletCustomerIdentityStatus:
+    PENDING_ACTIVATION = "PENDING_ACTIVATION"
+    ACTIVE = "ACTIVE"
+    ALL = (PENDING_ACTIVATION, ACTIVE)
+
+
+class WalletCustomerAttachStatus:
+    ATTACHED = "ATTACHED"
+    ALREADY_ATTACHED = "ALREADY_ATTACHED"
+    ALL = (ATTACHED, ALREADY_ATTACHED)
+
+
+class WalletCustomerSessionErrorCode:
+    """Error codes of the customer session routes and of the portal calls made with its tokens.
+
+    Only the codes the gateway really returns. A missing key permission is
+    always 403 ``auth.permission.forbidden`` on these routes (body
+    ``required``, ``missing``), never ``WALLET_INSUFFICIENT_SCOPE``.
+    """
+
+    PERMISSION_FORBIDDEN = "auth.permission.forbidden"
+    RATE_LIMIT_EXCEEDED = "RATE_LIMIT_EXCEEDED"
+    # Wallet side
+    NOT_FOUND = "WALLET_NOT_FOUND"
+    CONTACT_PINNED = "WALLET_CUSTOMER_CONTACT_PINNED"
+    CONTACT_CONFLICT = "WALLET_CUSTOMER_CONTACT_CONFLICT"
+    ENDUSER_ATTACH_MISMATCH = "WALLET_ENDUSER_ATTACH_MISMATCH"
+    ATTACH_UNCONFIRMED = "WALLET_CUSTOMER_ATTACH_UNCONFIRMED"
+    NOT_ENROLLED = "WALLET_CUSTOMER_NOT_ENROLLED"
+    STATE_INVALID = "WALLET_STATE_INVALID"
+    STORE_NAME_UNAVAILABLE = "WALLET_STORE_NAME_UNAVAILABLE"
+    SESSION_NOT_ISSUED = "WALLET_CUSTOMER_SESSION_NOT_ISSUED"
+    REVOKE_INCOMPLETE = "WALLET_CUSTOMER_REVOKE_INCOMPLETE"
+    # Session tokens (refresh and portal)
+    SESSION_BINDING_MISMATCH = "AUTH_SESSION_BINDING_MISMATCH"
+    SESSION_BINDING_REQUIRED = "AUTH_SESSION_BINDING_REQUIRED"
+    REFRESH_REUSED = "AUTH_REFRESH_REUSED"
+    REFRESH_INVALID = "AUTH_REFRESH_INVALID"
+    REFRESH_IN_PROGRESS = "AUTH_REFRESH_IN_PROGRESS"
+    SESSION_EXPIRED = "AUTH_SESSION_EXPIRED"
+    CUSTOMER_SESSION_INVALID = "AUTH_CUSTOMER_SESSION_INVALID"
+    CUSTOMER_REAUTH_REQUIRED = "AUTH_CUSTOMER_REAUTH_REQUIRED"
+    DEVICE_REVERIFY_REQUIRED = "AUTH_DEVICE_REVERIFY_REQUIRED"
+    # Customer authentication
+    MERCHANT_SESSION_INPUT_INVALID = "AUTH_MERCHANT_SESSION_INPUT_INVALID"
+    MERCHANT_SESSION_UNAVAILABLE = "AUTH_MERCHANT_SESSION_UNAVAILABLE"
+    MERCHANT_SESSION_RATE_LIMITED = "AUTH_MERCHANT_SESSION_RATE_LIMITED"
+    MERCHANT_SESSION_PASSWORD_NOT_EXPECTED = "AUTH_MERCHANT_SESSION_PASSWORD_NOT_EXPECTED"
+    MERCHANT_REVOKE_REASON_INVALID = "AUTH_MERCHANT_REVOKE_REASON_INVALID"
+    CUSTOMER_PHONE_INVALID = "AUTH_CUSTOMER_PHONE_INVALID"
+    CUSTOMER_EMAIL_REQUIRED = "AUTH_CUSTOMER_EMAIL_REQUIRED"
+    CUSTOMER_PASSWORD_REQUIRED = "AUTH_CUSTOMER_PASSWORD_REQUIRED"
+    CUSTOMER_PASSWORD_EXPIRED = "AUTH_CUSTOMER_PASSWORD_EXPIRED"
+    CUSTOMER_OTP_DESTINATION_NOT_VERIFIED = "AUTH_CUSTOMER_OTP_DESTINATION_NOT_VERIFIED"
+    INVALID_CREDENTIALS = "AUTH_INVALID_CREDENTIALS"
+    CREDENTIAL_BINDING_MISMATCH = "AUTH_CREDENTIAL_BINDING_MISMATCH"
+    ACCOUNT_NOT_ACTIVE = "AUTH_ACCOUNT_NOT_ACTIVE"
+    ACCOUNT_LOCKED = "AUTH_ACCOUNT_LOCKED"
+    CONTACT_SYNC_PENDING = "AUTH_CONTACT_SYNC_PENDING"
+    OTP_INVALID = "AUTH_OTP_INVALID"
+    OTP_INVALID_INPUT = "AUTH_OTP_INVALID_INPUT"
+    OTP_VERIFY_FAILED = "AUTH_OTP_VERIFY_FAILED"
+    OTP_EXPIRED = "AUTH_OTP_EXPIRED"
+    OTP_NOT_PENDING = "AUTH_OTP_NOT_PENDING"
+    OTP_FRESH_START_REQUIRED = "AUTH_OTP_FRESH_START_REQUIRED"
+    OTP_RESEND_THROTTLED = "AUTH_OTP_RESEND_THROTTLED"
+    OTP_ACCOUNT_LOCKED = "AUTH_OTP_ACCOUNT_LOCKED"
+    OTP_ACCOUNT_UNAVAILABLE = "AUTH_OTP_ACCOUNT_UNAVAILABLE"
+    OTP_DEVICE_UNAVAILABLE = "AUTH_OTP_DEVICE_UNAVAILABLE"
+    OTP_CHANNEL_UNAVAILABLE = "AUTH_OTP_CHANNEL_UNAVAILABLE"
+    SERVICE_UNAVAILABLE = "AUTH_SERVICE_UNAVAILABLE"
+    INTERNAL_ERROR = "AUTH_INTERNAL_ERROR"
+    #: 502 on ``/api/v1/wallet/customer-sessions*`` only: the auth service
+    #: answered with a code outside the contract (no detail is returned).
+    UPSTREAM_ERROR = "AUTH_UPSTREAM_ERROR"
+    # Phone verification (portal ``me/phone-verification/*``)
+    CONTACT_CHANGE_IN_PROGRESS = "AUTH_CONTACT_CHANGE_IN_PROGRESS"
+    CUSTOMER_IDENTITY_NOT_FOUND = "AUTH_CUSTOMER_IDENTITY_NOT_FOUND"
+    PHONE_VERIFICATION_BINDING_INVALID = "AUTH_CUSTOMER_PHONE_VERIFICATION_BINDING_INVALID"
+    PHONE_VERIFICATION_REJECTED = "AUTH_CUSTOMER_PHONE_VERIFICATION_REJECTED"
+    PHONE_VERIFICATION_UNAVAILABLE = "AUTH_CUSTOMER_PHONE_VERIFICATION_UNAVAILABLE"
+
+
+#: 422 password policy refusals of ``complete`` (``newPassword``). The code is
+#: not consumed: ask for another password and complete again with the same code.
+WALLET_CUSTOMER_PASSWORD_POLICY_CODES = (
+    "AUTH_CUSTOMER_PASSWORD_TOO_SHORT",
+    "AUTH_CUSTOMER_PASSWORD_TOO_LONG",
+    "AUTH_CUSTOMER_PASSWORD_SEQUENTIAL",
+    "AUTH_CUSTOMER_PASSWORD_REPEATED",
+    "AUTH_CUSTOMER_PASSWORD_DATE_PATTERN",
+    "AUTH_CUSTOMER_PASSWORD_CONTAINS_PHONE",
+    "AUTH_CUSTOMER_PASSWORD_TOO_COMMON",
+    "AUTH_CUSTOMER_PASSWORD_INVALID",
+    "AUTH_CUSTOMER_PASSWORD_REUSED",
+)
+
+
 #: Minor units as a digit string: ``"12550"`` is 125.50 TRY. Never a float or a number.
 AMOUNT_PATTERN = r"^\d{1,18}$"
 
@@ -98,6 +247,63 @@ WALLET_IDEMPOTENCY_KEY_MAX = 128
 #: ``scale`` of :meth:`~lunixi.wallet.client.WalletQr.image`.
 WALLET_QR_SCALE_MIN = 1
 WALLET_QR_SCALE_MAX = 20
+
+#: The wire patterns below are the Node SDK's regular expression sources, as
+#: the shared catalog carries them; the compiled forms are matched against the
+#: whole value (``fullmatch``).
+UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+#: The plugin installation id (one per installation, stable): the customer's
+#: MERCHANT device is derived from it.
+WALLET_CLIENT_INSTANCE_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$"
+#: The device name the customer sees ("Mağaza: example.com"): 2-64 characters,
+#: starts with a letter or digit, no ``< > { } "`` and no line break. It is not
+#: a trust source; the shop name in the message comes from your registered
+#: organization name. (Unicode classes: checked by :func:`client_label_ok`.)
+WALLET_CLIENT_LABEL_PATTERN = r'^[\p{L}\p{N}][^<>{}"\r\n\u0000-\u001f\u007f]{1,63}$'
+WALLET_LOCALE_PATTERN = r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$"
+WALLET_SESSION_CODE_PATTERN = r"^\d{4,10}$"
+_REFRESH_TOKEN_PATTERN = r"^at_custr_[\s\S]*$"
+
+#: ``customerContact`` of ``createEndUser``: the code address, pinned for good.
+WALLET_CUSTOMER_CONTACT_FIELDS = ("email",)
+WALLET_CUSTOMER_CONTACT_EMAIL_MAX = 160
+
+_LABEL_FORBIDDEN = set('<>{}"\r\n\x7f') | {chr(code) for code in range(0x20)}
+
+
+def client_label_ok(value: str) -> bool:
+    """:data:`WALLET_CLIENT_LABEL_PATTERN` with Unicode letter / number classes (``re`` has no ``\\p{…}``)."""
+    import unicodedata
+
+    if not 2 <= len(value) <= 64:
+        return False
+    if unicodedata.category(value[0])[0] not in ("L", "N"):
+        return False
+    return not any(char in _LABEL_FORBIDDEN for char in value[1:])
+
+
+def _rx(source: str, flags: int = 0) -> "re.Pattern[str]":
+    return re.compile(source, flags)
+
+
+#: Per-field checks of the customer session routes, run before sending (the
+#: gateway DTO rules). ``trim``: the gateway trims the value, so the SDK sends it
+#: trimmed. Strings only; lengths are UTF-16 code units, as the gateway counts.
+CUSTOMER_SESSION_RULES: Mapping[str, Mapping[str, Any]] = MappingProxyType(
+    {
+        "programId": MappingProxyType({"pattern": _rx(UUID_PATTERN, re.IGNORECASE)}),
+        "externalCustomerId": MappingProxyType({"trim": True, "min": 1, "max": 128}),
+        "clientInstanceId": MappingProxyType({"pattern": _rx(WALLET_CLIENT_INSTANCE_ID_PATTERN)}),
+        "clientLabel": MappingProxyType({"trim": True, "pattern": client_label_ok}),
+        "locale": MappingProxyType({"pattern": _rx(WALLET_LOCALE_PATTERN)}),
+        "password": MappingProxyType({"min": 1, "max": 256}),
+        "challengeId": MappingProxyType({"pattern": _rx(UUID_PATTERN, re.IGNORECASE)}),
+        "code": MappingProxyType({"pattern": _rx(WALLET_SESSION_CODE_PATTERN)}),
+        "newPassword": MappingProxyType({"min": 8, "max": 256}),
+        "refreshToken": MappingProxyType({"pattern": _rx(_REFRESH_TOKEN_PATTERN), "max": 200}),
+        "reason": MappingProxyType({"oneOf": WalletCustomerSessionRevokeReason.ALL}),
+    }
+)
 
 _PAGE_QUERY = ["limit", "cursor"]
 _MOVE_INITIATE = ["scheduleVersionId", "otpDestination", "otpChannel", "locale"]
@@ -144,6 +350,10 @@ WALLET_ROUTES = freeze_routes(
                 "displayName",
                 "corporateAccountId",
                 "defaultCurrency",
+                # ``customerContact: {email}`` pins the code address of the
+                # customer session (requires ``externalCustomerId`` and
+                # ``accountType: PERSONAL``).
+                "customerContact",
             ],
         },
         "listEndUsers": {
@@ -543,6 +753,67 @@ WALLET_ROUTES = freeze_routes(
             "method": "POST",
             "path": "/api/v1/wallet/bulk-payouts/:batchId/retry-failed",
             "idempotencyKey": False,
+        },
+        # Merchant-vouched customer session (permission
+        # ``wallet:customer-session:create``). No end-user id, identity id,
+        # tenant, channel or shop name in the body (400).
+        "startCustomerSession": {
+            "method": "POST",
+            "path": "/api/v1/wallet/customer-sessions",
+            "idempotencyKey": True,
+            "required": [
+                "programId",
+                "externalCustomerId",
+                "clientInstanceId",
+                "clientLabel",
+                "locale",
+            ],
+            # ``password``: required when the customer is ACTIVE (signing in
+            # again, or an enrollment answered LINKED_EXISTING); refused (400)
+            # while PENDING_ACTIVATION.
+            "optional": ["password"],
+            "rules": CUSTOMER_SESSION_RULES,
+        },
+        "resendCustomerSession": {
+            "method": "POST",
+            "path": "/api/v1/wallet/customer-sessions/resend",
+            "idempotencyKey": False,
+            "idempotencyKeyOptional": True,
+            "required": ["programId", "externalCustomerId", "clientInstanceId", "challengeId"],
+            "optional": ["locale"],
+            "rules": CUSTOMER_SESSION_RULES,
+        },
+        "completeCustomerSession": {
+            "method": "POST",
+            "path": "/api/v1/wallet/customer-sessions/complete",
+            "idempotencyKey": False,
+            "idempotencyKeyOptional": True,
+            "required": [
+                "programId",
+                "externalCustomerId",
+                "clientInstanceId",
+                "challengeId",
+                "code",
+            ],
+            # ``newPassword``: required on first activation
+            # (``passwordSetupRequired`` in the start answer).
+            "optional": ["newPassword", "locale"],
+            "rules": CUSTOMER_SESSION_RULES,
+        },
+        "refreshCustomerSession": {
+            "method": "POST",
+            "path": "/api/v1/wallet/customer-sessions/refresh",
+            "idempotencyKey": False,
+            "required": ["refreshToken"],
+            "rules": CUSTOMER_SESSION_RULES,
+        },
+        "revokeCustomerSession": {
+            "method": "DELETE",
+            "path": "/api/v1/wallet/customer-sessions",
+            "idempotencyKey": False,
+            "query": ["programId", "externalCustomerId", "clientInstanceId", "reason"],
+            "requiredQuery": ["programId", "externalCustomerId", "clientInstanceId"],
+            "rules": CUSTOMER_SESSION_RULES,
         },
     }
 )

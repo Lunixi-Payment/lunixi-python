@@ -112,6 +112,9 @@ class ApiClient:
         max_retries: Optional[int] = None,
         result_on_error: Optional[Callable[[int, Dict[str, Any]], bool]] = None,
         actor_id: Optional[str] = None,
+        bearer: Optional[str] = None,
+        reauth: bool = True,
+        end_user_ip: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Sends one request and returns the decoded response envelope.
 
@@ -138,6 +141,16 @@ class ApiClient:
             actor_id: Value for the ``X-Actor-Id`` header: the person in your
                 organization acting, on endpoints that record a person's
                 action. Validated by the operation that needs it.
+            bearer: Sent as ``Authorization: Bearer`` instead of the merchant
+                access token (the wallet customer session of the portal
+                routes, which also carry the signature: pass ``step_up=True``).
+                With ``bearer`` a 401 is raised to the caller, never answered
+                by minting a merchant token.
+            reauth: ``False`` turns the 401 re-authentication off: the 401 is
+                raised at once (routes where a 401 is a verdict on the
+                request, not on the token).
+            end_user_ip: Sent as ``X-Lunixi-End-User-Ip`` (a signal only; not
+                signed). Validated by the operation that sends it.
 
         Raises:
             ValidationError: on 400.
@@ -159,6 +172,10 @@ class ApiClient:
             header_value(idempotency_key, "idempotency_key")
         if actor_id is not None:
             header_value(actor_id, "actor_id")
+        if bearer is not None:
+            header_value(bearer, "bearer", 8192)
+        if end_user_ip is not None:
+            header_value(end_user_ip, "end_user_ip", 64)
         if (
             isinstance(body, Mapping)
             and path.startswith("/api/v1/payments/")
@@ -220,6 +237,9 @@ class ApiClient:
             _JSON_ACCEPT,
             result_on_error,
             actor_id,
+            bearer=bearer,
+            reauth=reauth,
+            end_user_ip=end_user_ip,
         )
         result = response.json()
         if fiat_route:
@@ -278,6 +298,10 @@ class ApiClient:
         accept: str,
         result_on_error: Optional[Callable[[int, Dict[str, Any]], bool]],
         actor_id: Optional[str] = None,
+        *,
+        bearer: Optional[str] = None,
+        reauth: bool = True,
+        end_user_ip: Optional[str] = None,
     ) -> HttpResponse:
         """The attempt loop: returns a 2xx response (or an accepted error answer), else raises."""
         # 🔴 A write is retried ONLY with an idempotency key. Replaying an
@@ -290,10 +314,12 @@ class ApiClient:
         while True:
             attempt += 1
             headers = self._build_headers(
-                upper_method, signed_path, raw_body, step_up, idempotency_key, accept
+                upper_method, signed_path, raw_body, step_up, idempotency_key, accept, bearer
             )
             if actor_id:
                 headers["X-Actor-Id"] = actor_id
+            if end_user_ip:
+                headers["X-Lunixi-End-User-Ip"] = end_user_ip
 
             try:
                 response = self._config.transport.send(
@@ -311,8 +337,16 @@ class ApiClient:
                 return response
 
             # One refresh-and-retry for an expired token. Bounded by the flag:
-            # a second 401 is the account's answer, not a stale cache.
-            if response.status_code == 401 and not reauthenticated and retryable:
+            # a second 401 is the account's answer, not a stale cache. Never
+            # with a caller's bearer token (the merchant token is not the one
+            # refused) or where the caller turned it off.
+            if (
+                response.status_code == 401
+                and not reauthenticated
+                and retryable
+                and reauth
+                and bearer is None
+            ):
                 self._tokens.invalidate()
                 reauthenticated = True
                 continue
@@ -336,11 +370,13 @@ class ApiClient:
         step_up: bool,
         idempotency_key: Optional[str],
         accept: str = _JSON_ACCEPT,
+        bearer: Optional[str] = None,
     ) -> Dict[str, str]:
+        token = bearer if bearer is not None else self._tokens.get_token()
         headers: Dict[str, str] = {
             "Accept": accept,
             "User-Agent": self._config.user_agent,
-            "Authorization": f"Bearer {header_value(self._tokens.get_token(), 'access_token', 8192)}",
+            "Authorization": f"Bearer {header_value(token, 'access_token', 8192)}",
         }
         if raw_body is not None:
             headers["Content-Type"] = "application/json"
