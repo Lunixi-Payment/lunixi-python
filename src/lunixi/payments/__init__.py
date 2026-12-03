@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence, cast
 from urllib.parse import urlsplit
 
 from ..api_client import ApiClient, BinaryResponse
@@ -61,6 +61,7 @@ from .payment_method_values import (
     MethodInputFieldType,
     PaymentActionType,
     PaymentMethod,
+    PaymentPendingActionCode,
     ProviderSelection,
     ProviderSelectionMode,
     block_name_of,
@@ -78,6 +79,28 @@ from .promissory_note_values import (
     PromissoryNoteStatus,
     require_document_locale,
     require_serial_numbers,
+)
+from .routing_pin_values import (
+    LIST_PAYMENT_CONNECTIONS_OPTIONS,
+    PAYMENT_CONNECTION_FIELDS,
+    PAYMENT_CONNECTION_STATUS_CHANGED_FIELDS,
+    ROUTING_PIN_FIELDS,
+    ROUTING_PIN_RESULT_FIELDS,
+    PaymentConnection,
+    PaymentConnectionEnvironment,
+    PaymentConnectionEvents,
+    PaymentConnectionStatus,
+    PaymentConnectionStatusChanged,
+    RoutingPin,
+    RoutingPinErrorCode,
+    RoutingPinMismatch,
+    RoutingPinMode,
+    RoutingPinOutcome,
+    RoutingPinReason,
+    RoutingPinResult,
+    assert_routing_pin_field,
+    list_payment_connections_query,
+    require_routing_pin,
 )
 from .split_payment_request import SplitPaymentRequest
 from .split_payment_values import (
@@ -125,6 +148,7 @@ __all__ = [
     "PaymentMethod",
     "PAYMENT_METHOD_ALIASES",
     "PaymentActionType",
+    "PaymentPendingActionCode",
     "ProviderSelection",
     "ProviderSelectionMode",
     "MethodInputFieldType",
@@ -159,6 +183,26 @@ __all__ = [
     "SPLIT_PAYMENT_LEG_FIELDS",
     "LIST_SPLIT_PAYMENTS_FILTERS",
     "SPLIT_IDEMPOTENCY_KEY_MAX_LENGTH",
+    "PaymentConnectionsClient",
+    "RoutingPin",
+    "RoutingPinMode",
+    "RoutingPinOutcome",
+    "RoutingPinReason",
+    "RoutingPinErrorCode",
+    "RoutingPinMismatch",
+    "RoutingPinResult",
+    "ROUTING_PIN_FIELDS",
+    "ROUTING_PIN_RESULT_FIELDS",
+    "PaymentConnection",
+    "PaymentConnectionStatus",
+    "PaymentConnectionEnvironment",
+    "PaymentConnectionEvents",
+    "PaymentConnectionStatusChanged",
+    "PAYMENT_CONNECTION_FIELDS",
+    "PAYMENT_CONNECTION_STATUS_CHANGED_FIELDS",
+    "LIST_PAYMENT_CONNECTIONS_OPTIONS",
+    "require_routing_pin",
+    "assert_routing_pin_field",
 ]
 
 _BASE = "/api/v1/payments"
@@ -283,6 +327,11 @@ class CreateIntent:
     billing_address: Optional[Mapping[str, Any]] = field(default=None, repr=False)
     shipping_address: Optional[Mapping[str, Any]] = field(default=None, repr=False)
     basket_items: Sequence[Mapping[str, Any]] = field(default=(), repr=False)
+    #: Pins the payment to a provider and/or one of your connections (a
+    #: :class:`RoutingPin` or a mapping). The pin is written to the intent; the
+    #: browser never sees it. ``STRICT``: the form offers only the methods the
+    #: target supports.
+    routing: Optional[Any] = None
 
     def to_dict(self) -> dict[str, Any]:
         amount_minor(self.amount)
@@ -325,6 +374,8 @@ class CreateIntent:
             body["shippingAddress"] = dict(self.shipping_address)
         if self.basket_items:
             body["basketItems"] = [dict(item) for item in self.basket_items]
+        if self.routing is not None:
+            body["routing"] = require_routing_pin(self.routing)
         return body
 
 
@@ -380,11 +431,44 @@ class IntentResult:
         }
 
 
+class PaymentConnectionsClient:
+    """Your payment provider connections (``payments.connections``).
+
+    The accounts a payment can be pinned to with ``routing.credentialId``.
+    Call it when you set up your integration, not before each payment: a
+    connection's ``credentialId`` does not change for its lifetime, so keep it
+    in your configuration. A pin with ``providerCode`` only needs no listing.
+    """
+
+    def __init__(self, api: ApiClient) -> None:
+        self._api = api
+
+    def list(self, payment_method: Optional[str] = None) -> dict[str, Any]:
+        """``GET /payments/connections`` (signed, server only).
+
+        ``data.connections[]``: ``credentialId``, ``providerCode`` (the code to
+        send in ``routing``), ``providerName``, ``displayName``,
+        ``paymentMethods``, ``environment`` (``LIVE`` | ``TEST``), ``status``
+        (:class:`PaymentConnectionStatus`), ``supports2D``, ``supports3DS``,
+        ``installment``, ``currencies``; ordered by ``providerCode``, then
+        ``displayName``. Connections in maintenance and inactive ones are
+        listed too; deleted ones are not. Read the rows with
+        :meth:`PaymentConnection.list_from_response`.
+
+        ``payment_method`` lists the connections of that method only (``QR``
+        is sent as ``QR_CODE``); an unknown code is a 400 ``payment.method.unknown``.
+        """
+        query = list_payment_connections_query(payment_method)
+        return self._api.request("GET", _BASE + "/connections", query=query, step_up=True)
+
+
 class PaymentsClient:
     """Stable-key payment helpers; responses remain full gateway envelopes."""
 
     def __init__(self, api: ApiClient) -> None:
         self._api = api
+        #: Your provider connections, the targets of ``routing.credentialId``.
+        self.connections = PaymentConnectionsClient(api)
 
     def create_intent(self, request: CreateIntent, *, idempotency_key: str) -> IntentResult:
         body = request.to_dict()
@@ -424,6 +508,7 @@ class PaymentsClient:
             intent_body = request.to_dict()
         elif isinstance(request, Mapping):
             intent_body = dict(request)
+            assert_routing_pin_field(intent_body)
         else:
             raise ConfigurationError(
                 "create_marketplace_intent takes a CreateIntent or a body mapping."
@@ -472,6 +557,13 @@ class PaymentsClient:
         )
 
     def void(self, payment_id: str, *, idempotency_key: str) -> dict[str, Any]:
+        """Voids an authorized-but-uncaptured payment (``POST /payments/{id}/void``, signed).
+
+        On a ``PROCESSING`` payment with an open request waiting for the buyer
+        (Request to Pay approval, bank transfer instruction, QR) the same call
+        cancels the request; the answer's ``code`` is a
+        :class:`PaymentPendingActionCode` value.
+        """
         return self._api.request(
             "POST",
             _BASE + "/" + identifier(payment_id) + "/void",
@@ -501,6 +593,22 @@ class PaymentsClient:
             else {"paymentMethod": normalize_payment_method(payment_method)}
         )
         return self._api.request("GET", _BASE + "/methods", query=query, step_up=True)
+
+    def list_card_rewards(self, request: Mapping[str, Any]) -> dict[str, Any]:
+        """List reward programmes for an order without creating a payment."""
+        amount_minor(request.get("amount"))
+        currency_code(cast(str, request.get("currency")))
+        return self._api.request(
+            "POST", _BASE + "/direct/rewards/options", dict(request), step_up=True
+        )
+
+    def query_card_rewards(self, request: Mapping[str, Any]) -> dict[str, Any]:
+        """Query an expiring selection bound to the supplied new card and order."""
+        amount_minor(request.get("amount"))
+        currency_code(cast(str, request.get("currency")))
+        return self._api.request(
+            "POST", _BASE + "/direct/rewards/query", dict(request), step_up=True
+        )
 
     def direct_method_payment(
         self,

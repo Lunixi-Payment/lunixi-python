@@ -208,6 +208,11 @@ PAYMENT_LINK_LIST_FILTERS = (
     "createdTo",
 )
 
+#: Fields a create body may carry besides :data:`PAYMENT_LINK_SPEC_FIELDS`:
+#: ``environment``. An update body does not take it. The routing pin of a link
+#: is ``checkout.routing`` (create and update).
+PAYMENT_LINK_CREATE_ONLY_FIELDS = ("environment",)
+
 #: Query filters of ``list_attempts()``.
 PAYMENT_LINK_ATTEMPT_LIST_FILTERS = ("limit", "cursor", "includeTotal", "state")
 

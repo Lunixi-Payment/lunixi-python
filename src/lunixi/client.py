@@ -107,7 +107,8 @@ class LunixiClient:
         self._reference = ReferenceClient(self._api)
         self._wallet = WalletClient(self._api)
         self._bank_connect = BankConnectClient(self._api)
-        self._sanction = SanctionClient(self._api)
+        # The transport also carries the bulk screening file part PUTs, outside ApiClient.
+        self._sanction = SanctionClient(self._api, self._config)
         self._insurance = InsuranceClient(self._api)
         self._subscriptions = SubscriptionsClient(self._api)
         self._kyc = KycClient(self._api)

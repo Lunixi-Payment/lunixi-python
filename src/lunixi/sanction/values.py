@@ -29,6 +29,16 @@ __all__ = [
     "SanctionCoverageStatus",
     "SanctionHitType",
     "SanctionEvents",
+    "SanctionBatchStatus",
+    "SanctionBatchDecision",
+    "SanctionBatchRowStatus",
+    "SanctionBatchTier",
+    "SanctionBatchReportFormat",
+    "SanctionBatchMappingField",
+    "SanctionBatchReasonCode",
+    "SanctionBatchFailureCode",
+    "SanctionBatchInvalidReason",
+    "SanctionBatchPricingSource",
     "SANCTION_ROUTES",
     "SANCTION_NESTED_FIELDS",
     "SANCTION_VALUE_SETS",
@@ -97,6 +107,70 @@ class SanctionHitType:
     ALL = (EXACT, PROBABLE, POSSIBLE)
 
 
+class SanctionCoverageReason:
+    """Why a screening's coverage is not ``COMPLETE`` (``coverageReasons``).
+
+    ``JURISDICTION_LISTS_UNAVAILABLE`` is informational: the country risk lists
+    could not be read, so the country was not assessed; the name result and
+    ``coverageStatus`` are unchanged.
+    """
+
+    NO_APPLICABLE_DOMAIN = "NO_APPLICABLE_DOMAIN"
+    DOMAIN_NOT_PUBLISHED = "DOMAIN_NOT_PUBLISHED"
+    DATASET_NOT_PUBLISHED = "DATASET_NOT_PUBLISHED"
+    JURISDICTION_LISTS_UNAVAILABLE = "JURISDICTION_LISTS_UNAVAILABLE"
+    ALL = (
+        NO_APPLICABLE_DOMAIN,
+        DOMAIN_NOT_PUBLISHED,
+        DATASET_NOT_PUBLISHED,
+        JURISDICTION_LISTS_UNAVAILABLE,
+    )
+
+
+class SanctionJurisdictionListCode:
+    """Country risk lists of name screening (``jurisdictionRisk``).
+
+    The subject's countries (``country``, ``nationality``, ``residenceCountry``,
+    ``registrationCountry``) are compared with each list one by one.
+    ``FATF_CALL_FOR_ACTION`` (effect ``REVIEW``) turns an allow into a review;
+    ``FATF_INCREASED_MONITORING`` and ``EU_HIGH_RISK_THIRD_COUNTRIES`` (EU
+    Delegated Regulation 2016/1675) are information only (``INFO``). A country
+    never blocks on its own.
+    """
+
+    FATF_CALL_FOR_ACTION = "FATF_CALL_FOR_ACTION"
+    FATF_INCREASED_MONITORING = "FATF_INCREASED_MONITORING"
+    EU_HIGH_RISK_THIRD_COUNTRIES = "EU_HIGH_RISK_THIRD_COUNTRIES"
+    ALL = (FATF_CALL_FOR_ACTION, FATF_INCREASED_MONITORING, EU_HIGH_RISK_THIRD_COUNTRIES)
+
+
+class SanctionJurisdictionRiskEffect:
+    """Effect of a country risk match; ``jurisdictionRisk.effect`` is the strongest, ``NONE`` without a match."""
+
+    REVIEW = "REVIEW"
+    INFO = "INFO"
+    NONE = "NONE"
+    ALL = (REVIEW, INFO, NONE)
+
+
+class SanctionJurisdictionRiskStatus:
+    """``ASSESSED``: a country was compared; ``NO_COUNTRY``: none was given; ``UNAVAILABLE``: lists not read."""
+
+    ASSESSED = "ASSESSED"
+    NO_COUNTRY = "NO_COUNTRY"
+    UNAVAILABLE = "UNAVAILABLE"
+    ALL = (ASSESSED, NO_COUNTRY, UNAVAILABLE)
+
+
+class SanctionWebsiteMatchType:
+    """Why a website hit matched: the listed host itself (``EXACT_HOST``, score 100)
+    or a subdomain of it (``PARENT_DOMAIN``, score 80)."""
+
+    EXACT_HOST = "EXACT_HOST"
+    PARENT_DOMAIN = "PARENT_DOMAIN"
+    ALL = (EXACT_HOST, PARENT_DOMAIN)
+
+
 class SanctionEvents:
     """Sanction webhook event types, verified with :class:`~lunixi.webhook.verifier.WebhookVerifier`."""
 
@@ -104,7 +178,214 @@ class SanctionEvents:
     FALSE_POSITIVE_CLEARED = "screening.false_positive.cleared"
     MONITORING_ALERT_CREATED = "ongoing_monitoring.alert.created"
     MONITORING_CLEAR = "ongoing_monitoring.clear"
-    ALL = (MATCH_DETECTED, FALSE_POSITIVE_CLEARED, MONITORING_ALERT_CREATED, MONITORING_CLEAR)
+    #: A bulk screening job finished (``batchId``, ``status``, ``counts``, ``scopeHash``,
+    #: ``resultsSha256``, ``startedAt``, ``finishedAt``, ``expiresAt``).
+    BATCH_SCREENING_COMPLETED = "sanction.batch_screening.completed"
+    #: A bulk screening job failed: the completed payload plus ``failureCode``.
+    BATCH_SCREENING_FAILED = "sanction.batch_screening.failed"
+    #: A bulk screening job was erased (``batchId``, ``erasedAt``, ``certificateSha256``).
+    BATCH_SCREENING_ERASED = "sanction.batch_screening.erased"
+    #: A monitored subject's country was added to the FATF call-for-action list
+    #: (``monitoredEntityId``, ``externalCustomerId``, ``subjectName``, ``fields``, ``country``,
+    #: ``listCode``, ``listName``, ``listDate``, ``listVersionId``, ``screeningRequestId``,
+    #: ``detectedAt``, ``caseId``, ``severity``).
+    MONITORING_JURISDICTION_RISK_FOUND = "sanction.monitoring.jurisdiction_risk_found"
+    ALL = (
+        MATCH_DETECTED,
+        FALSE_POSITIVE_CLEARED,
+        MONITORING_ALERT_CREATED,
+        MONITORING_CLEAR,
+        BATCH_SCREENING_COMPLETED,
+        BATCH_SCREENING_FAILED,
+        BATCH_SCREENING_ERASED,
+        MONITORING_JURISDICTION_RISK_FOUND,
+    )
+
+
+class SanctionBatchStatus:
+    """Bulk screening job states: ``DRAFT`` → … → ``COMPLETED``, or ``FAILED`` (``failureCode``), ``CANCELLED``, ``ERASED``."""
+
+    DRAFT = "DRAFT"
+    UPLOADED = "UPLOADED"
+    VALIDATING = "VALIDATING"
+    VALIDATED = "VALIDATED"
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    REPORTING = "REPORTING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+    ERASED = "ERASED"
+    ALL = (
+        DRAFT,
+        UPLOADED,
+        VALIDATING,
+        VALIDATED,
+        QUEUED,
+        RUNNING,
+        REPORTING,
+        COMPLETED,
+        FAILED,
+        CANCELLED,
+        ERASED,
+    )
+
+
+class SanctionBatchDecision:
+    """Decision of a bulk screening row or hit."""
+
+    BLOCK = "block"
+    REVIEW = "review"
+    ALLOW = "allow"
+    ALL = (BLOCK, REVIEW, ALLOW)
+
+
+class SanctionBatchRowStatus:
+    """Row status in the bulk screening results (``status`` filter)."""
+
+    SCREENED = "SCREENED"
+    INVALID = "INVALID"
+    ERROR = "ERROR"
+    ALL = (SCREENED, INVALID, ERROR)
+
+
+class SanctionBatchTier:
+    """Result tier: a hit on one of the job's headline groups, or on any other list in scope."""
+
+    HEADLINE = "HEADLINE"
+    OTHER = "OTHER"
+    ALL = (HEADLINE, OTHER)
+
+
+class SanctionBatchReportFormat:
+    """Report formats; ``PDF`` takes the language from ``lang``, then ``Accept-Language``, then Turkish."""
+
+    PDF = "pdf"
+    PDF_TR = "pdf_tr"
+    PDF_EN = "pdf_en"
+    XLSX = "xlsx"
+    CSV = "csv"
+    ALL = (PDF, PDF_TR, PDF_EN, XLSX, CSV)
+
+
+class SanctionBatchMappingField:
+    """Fields a file column can be mapped to; also ``identifier:<type>`` (at most four)."""
+
+    NAME = "name"
+    SUBJECT_TYPE = "subjectType"
+    DATE_OF_BIRTH = "dateOfBirth"
+    COUNTRY = "country"
+    TCKN = "tckn"
+    VKN = "vkn"
+    PASSPORT = "passport"
+    CUSTOMER_REFERENCE = "customerReference"
+    #: Country risk only (ISO code or country name, resolved to the ISO code).
+    NATIONALITY = "nationality"
+    RESIDENCE_COUNTRY = "residenceCountry"
+    REGISTRATION_COUNTRY = "registrationCountry"
+    ALL = (
+        NAME,
+        SUBJECT_TYPE,
+        DATE_OF_BIRTH,
+        COUNTRY,
+        TCKN,
+        VKN,
+        PASSPORT,
+        CUSTOMER_REFERENCE,
+        NATIONALITY,
+        RESIDENCE_COUNTRY,
+        REGISTRATION_COUNTRY,
+    )
+
+
+class SanctionBatchReasonCode:
+    """Why a decision was reached for a bulk screening row or hit."""
+
+    BLOCK_IDENTIFIER_MATCH = "BLOCK_IDENTIFIER_MATCH"
+    BLOCK_EXACT_NAME_DOB = "BLOCK_EXACT_NAME_DOB"
+    REVIEW_EXACT_NAME_UNCONFIRMED = "REVIEW_EXACT_NAME_UNCONFIRMED"
+    REVIEW_SIMILARITY = "REVIEW_SIMILARITY"
+    #: The subject's country is on the FATF call-for-action list.
+    REVIEW_HIGH_RISK_JURISDICTION = "REVIEW_HIGH_RISK_JURISDICTION"
+    ALLOW_BELOW_THRESHOLD = "ALLOW_BELOW_THRESHOLD"
+    ALL = (
+        BLOCK_IDENTIFIER_MATCH,
+        BLOCK_EXACT_NAME_DOB,
+        REVIEW_EXACT_NAME_UNCONFIRMED,
+        REVIEW_SIMILARITY,
+        REVIEW_HIGH_RISK_JURISDICTION,
+        ALLOW_BELOW_THRESHOLD,
+    )
+
+
+class SanctionBatchFailureCode:
+    """Why a bulk screening job ended ``FAILED`` (``failureCode``)."""
+
+    INPUT_UNREADABLE = "INPUT_UNREADABLE"
+    INPUT_LIMIT_EXCEEDED = "INPUT_LIMIT_EXCEEDED"
+    NO_VALID_ROWS = "NO_VALID_ROWS"
+    LIST_STALE = "LIST_STALE"
+    PIN_LOST = "PIN_LOST"
+    COVERAGE_PARTIAL = "COVERAGE_PARTIAL"
+    COVERAGE_DEGRADED_RATE = "COVERAGE_DEGRADED_RATE"
+    ERROR_RATE_EXCEEDED = "ERROR_RATE_EXCEEDED"
+    INVARIANT_BROKEN = "INVARIANT_BROKEN"
+    REPORT_LEAK_BLOCKED = "REPORT_LEAK_BLOCKED"
+    INTERNAL = "INTERNAL"
+    ALL = (
+        INPUT_UNREADABLE,
+        INPUT_LIMIT_EXCEEDED,
+        NO_VALID_ROWS,
+        LIST_STALE,
+        PIN_LOST,
+        COVERAGE_PARTIAL,
+        COVERAGE_DEGRADED_RATE,
+        ERROR_RATE_EXCEEDED,
+        INVARIANT_BROKEN,
+        REPORT_LEAK_BLOCKED,
+        INTERNAL,
+    )
+
+
+class SanctionBatchInvalidReason:
+    """Why a bulk screening row was not screened (``invalidReason``)."""
+
+    NAME_EMPTY = "NAME_EMPTY"
+    NAME_TOO_LONG = "NAME_TOO_LONG"
+    SUBJECT_TYPE_INVALID = "SUBJECT_TYPE_INVALID"
+    DOB_INVALID = "DOB_INVALID"
+    COUNTRY_INVALID = "COUNTRY_INVALID"
+    TCKN_INVALID = "TCKN_INVALID"
+    VKN_INVALID = "VKN_INVALID"
+    IDENTIFIER_TOO_SHORT = "IDENTIFIER_TOO_SHORT"
+    IDENTIFIER_TYPE_INVALID = "IDENTIFIER_TYPE_INVALID"
+    TOO_MANY_IDENTIFIERS = "TOO_MANY_IDENTIFIERS"
+    CUSTOMER_REFERENCE_TOO_LONG = "CUSTOMER_REFERENCE_TOO_LONG"
+    ROW_UNREADABLE = "ROW_UNREADABLE"
+    ALL = (
+        NAME_EMPTY,
+        NAME_TOO_LONG,
+        SUBJECT_TYPE_INVALID,
+        DOB_INVALID,
+        COUNTRY_INVALID,
+        TCKN_INVALID,
+        VKN_INVALID,
+        IDENTIFIER_TOO_SHORT,
+        IDENTIFIER_TYPE_INVALID,
+        TOO_MANY_IDENTIFIERS,
+        CUSTOMER_REFERENCE_TOO_LONG,
+        ROW_UNREADABLE,
+    )
+
+
+class SanctionBatchPricingSource:
+    """How a bulk screening estimate was priced."""
+
+    PLAN_UNIT_FEE = "PLAN_UNIT_FEE"
+    UNPRICED = "UNPRICED"
+    UNLIMITED = "UNLIMITED"
+    NO_ACCESS = "NO_ACCESS"
+    ALL = (PLAN_UNIT_FEE, UNPRICED, UNLIMITED, NO_ACCESS)
 
 
 _PAGE_QUERY = ["limit", "cursor"]
@@ -129,6 +410,9 @@ SANCTION_ROUTES = freeze_routes(
                 "mode",
                 "threshold",
                 "customerReference",
+                "nationality",
+                "residenceCountry",
+                "registrationCountry",
             ],
         },
         "screenWallet": {
@@ -137,6 +421,13 @@ SANCTION_ROUTES = freeze_routes(
             "screening": True,
             "required": ["walletAddress"],
             "optional": ["chain", "mode", "customerReference"],
+        },
+        "screenWebsite": {
+            "method": "POST",
+            "path": "/api/v1/sanction/screening/website",
+            "screening": True,
+            "required": ["website"],
+            "optional": ["customerReference"],
         },
         "screenAccount": {
             "method": "POST",
@@ -288,6 +579,132 @@ SANCTION_ROUTES = freeze_routes(
             "screening": False,
             "query": [*_PAGE_QUERY],
         },
+        # Bulk screening: writes need sanction:batch_screen and X-Actor-Id
+        # (actorId), reads sanction:batch_view.
+        "listCatalog": {
+            "method": "GET",
+            "path": "/api/v1/sanction/lists",
+            "screening": False,
+            "query": ["riskDomain"],
+        },
+        "createBatch": {
+            "method": "POST",
+            "path": "/api/v1/sanction/batches",
+            "screening": False,
+            "actorId": True,
+            "idempotencyKey": True,
+            "required": ["name"],
+            "optional": ["retentionDays", "defaultSubjectType", "listScope", "headlineGroups"],
+        },
+        "createBatchUploadSession": {
+            "method": "POST",
+            "path": "/api/v1/sanction/batches/:batchId/upload-session",
+            "screening": False,
+            "actorId": True,
+            "required": ["fileName", "contentType", "bytes", "sha256"],
+            "optional": [],
+        },
+        "completeBatchUpload": {
+            "method": "POST",
+            "path": "/api/v1/sanction/batches/:batchId/upload-complete",
+            "screening": False,
+            "actorId": True,
+            "required": ["uploadId", "parts"],
+            "optional": [],
+        },
+        "appendBatchRows": {
+            "method": "POST",
+            "path": "/api/v1/sanction/batches/:batchId/rows",
+            "screening": False,
+            "actorId": True,
+            "required": ["chunkNo", "rows"],
+            "optional": [],
+        },
+        "setBatchColumnMapping": {
+            "method": "POST",
+            "path": "/api/v1/sanction/batches/:batchId/column-mapping",
+            "screening": False,
+            "actorId": True,
+            "required": ["mapping"],
+            "optional": ["defaultSubjectType"],
+        },
+        "getBatchValidation": {
+            "method": "GET",
+            "path": "/api/v1/sanction/batches/:batchId/validation",
+            "screening": False,
+        },
+        "getBatchEstimate": {
+            "method": "GET",
+            "path": "/api/v1/sanction/batches/:batchId/estimate",
+            "screening": False,
+        },
+        "submitBatch": {
+            "method": "POST",
+            "path": "/api/v1/sanction/batches/:batchId/submit",
+            "screening": False,
+            "actorId": True,
+            "required": ["confirmEstimate", "estimateAmountMinor"],
+            "optional": [],
+        },
+        "cancelBatch": {
+            "method": "POST",
+            "path": "/api/v1/sanction/batches/:batchId/cancel",
+            "screening": False,
+            "actorId": True,
+            "required": [],
+            "optional": ["reason"],
+        },
+        "listBatches": {
+            "method": "GET",
+            "path": "/api/v1/sanction/batches",
+            "screening": False,
+            "query": ["limit", "cursor", "status"],
+        },
+        "getBatch": {
+            "method": "GET",
+            "path": "/api/v1/sanction/batches/:batchId",
+            "screening": False,
+        },
+        "listBatchResults": {
+            "method": "GET",
+            "path": "/api/v1/sanction/batches/:batchId/results",
+            "screening": False,
+            "query": [
+                "limit",
+                "cursor",
+                "decision",
+                "tier",
+                "group",
+                "listId",
+                "basis",
+                "customerReference",
+                "status",
+            ],
+        },
+        "getBatchResultRow": {
+            "method": "GET",
+            "path": "/api/v1/sanction/batches/:batchId/results/:rowNo",
+            "screening": False,
+        },
+        "getBatchReportUrl": {
+            "method": "GET",
+            "path": "/api/v1/sanction/batches/:batchId/reports/:format",
+            "screening": False,
+            "query": ["lang"],
+        },
+        "eraseBatch": {
+            "method": "DELETE",
+            "path": "/api/v1/sanction/batches/:batchId",
+            "screening": False,
+            "actorId": True,
+            "required": [],
+            "optional": ["reason"],
+        },
+        "getBatchErasureCertificate": {
+            "method": "GET",
+            "path": "/api/v1/sanction/batches/:batchId/erasure-certificate",
+            "screening": False,
+        },
     }
 )
 
@@ -313,6 +730,27 @@ SANCTION_NESTED_FIELDS: Mapping[str, Mapping[str, Any]] = MappingProxyType(
         "screenTransaction.accounts": MappingProxyType(
             {"required": ("accountType", "value"), "optional": ("role", "providerCode", "chain")}
         ),
+        "createBatch.headlineGroups": MappingProxyType(
+            {"required": ("id", "listIds"), "optional": ("labelTr", "labelEn")}
+        ),
+        "completeBatchUpload.parts": MappingProxyType(
+            {"required": ("partNo", "etag"), "optional": ()}
+        ),
+        "appendBatchRows.rows": MappingProxyType(
+            {
+                "required": ("name",),
+                "optional": (
+                    "subjectType",
+                    "dateOfBirth",
+                    "country",
+                    "identifiers",
+                    "customerReference",
+                    "nationality",
+                    "residenceCountry",
+                    "registrationCountry",
+                ),
+            }
+        ),
     }
 )
 
@@ -325,6 +763,10 @@ SANCTION_VALUE_SETS = MappingProxyType(
         "screenWallet.mode": SanctionWalletScreenMode.ALL,
         "registerMonitoring.subjectType": SanctionSubjectType.ALL,
         "registerMonitoring.riskDomainScope": SanctionRiskDomain.ALL,
+        "createBatch.defaultSubjectType": SanctionSubjectType.ALL,
+        # A row's subject type; the gateway checks it (listed for the catalog).
+        "appendBatchRows.rows.subjectType": SanctionSubjectType.ALL,
+        "setBatchColumnMapping.defaultSubjectType": SanctionSubjectType.ALL,
     }
 )
 

@@ -269,9 +269,9 @@ class TestVerifiedEvent:
 
 
 class TestFraudEventCatalogue:
-    def test_there_are_exactly_seven_fraud_event_types(self):
-        assert len(FRAUD_EVENT_TYPES) == 7
-        assert len(set(FRAUD_EVENT_TYPES)) == 7
+    def test_there_are_exactly_eight_fraud_event_types(self):
+        assert len(FRAUD_EVENT_TYPES) == 8
+        assert len(set(FRAUD_EVENT_TYPES)) == 8
 
     def test_every_type_is_namespaced_under_fraud(self):
         for event_type in FRAUD_EVENT_TYPES:
@@ -286,6 +286,7 @@ class TestFraudEventCatalogue:
             "fraud.service.degraded",
             "fraud.service.recovered",
             "fraud.report.ready",
+            "fraud.uk_claim.deadline",
         )
 
     def test_no_internal_topic_name_leaked_into_the_catalogue(self):

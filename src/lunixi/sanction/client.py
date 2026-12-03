@@ -25,8 +25,12 @@ outside its set or an unknown filter raises
 
 from __future__ import annotations
 
+import hashlib
 import json
-from typing import Any, Dict, Iterator, List, Mapping, Optional
+import os
+import re
+import uuid
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Union, cast
 
 from .._routes import (
     compact,
@@ -39,53 +43,112 @@ from .._routes import (
     wire_fields,
 )
 from ..api_client import ApiClient
+from ..configuration import Configuration
 from ..errors import ApiError, ConfigurationError
 from ..http.envelope import Page, page_info_of
-from .values import SANCTION_NESTED_FIELDS, SANCTION_ROUTES, SANCTION_VALUE_SETS
+from ..http.transport import TransportError
+from .values import (
+    SANCTION_NESTED_FIELDS,
+    SANCTION_ROUTES,
+    SANCTION_VALUE_SETS,
+    SanctionBatchReportFormat,
+)
 
 __all__ = ["SanctionClient"]
 
 Request = Optional[Mapping[str, Any]]
 
+#: ``X-Actor-Id``: the person in your organization acting (1–64 characters).
+_ACTOR_ID = re.compile(r"^[A-Za-z0-9._@+-]{1,64}$")
+_IDEMPOTENCY_KEY = re.compile(r"^[\x21-\x7E]{8,160}$")
+#: The optional ``Idempotency-Key`` of a screening (``sanction.idempotency_key.invalid`` otherwise).
+_SCREENING_IDEMPOTENCY_KEY = re.compile(r"^[\x21-\x7E]{8,120}$")
+_MINOR = re.compile(r"^(0|[1-9][0-9]*)$")
+_STORAGE_ERROR_CODE = re.compile(r"<Code>([A-Za-z0-9.]{1,64})</Code>")
+_BATCH_FILE_TYPES = {
+    ".csv": "text/csv",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+
 
 class SanctionClient:
-    """Screening, ongoing monitoring, entity intelligence and your deny list."""
+    """Screening, ongoing monitoring, entity intelligence, your deny list and bulk screening."""
 
-    def __init__(self, api: ApiClient) -> None:
+    def __init__(self, api: ApiClient, config: Optional[Configuration] = None) -> None:
         self._api = api
+        # The transport also carries the bulk screening file part PUTs, outside ApiClient.
+        self._config = config if config is not None else getattr(api, "_config", None)
 
     # ── Screening ────────────────────────────────────────────────────────────
 
-    def screen_name(self, request: Request = None, **fields: Any) -> Any:
+    def screen_name(
+        self, request: Request = None, *, idempotency_key: Optional[str] = None, **fields: Any
+    ) -> Any:
         """Person or organization: ``name``, optional ``subjectType``, ``country``,
         ``dateOfBirth``, ``identifiers`` (``[{type, value}]``), ``riskDomains``, ``mode``,
-        ``threshold``, ``customerReference``."""
-        return self._screen("screenName", request, fields)
+        ``threshold``, ``customerReference``, ``nationality``, ``residenceCountry``,
+        ``registrationCountry``.
 
-    def screen_wallet(self, request: Request = None, **fields: Any) -> Any:
+        ``nationality`` and ``residenceCountry`` (a person) and ``registrationCountry``
+        (an organization) are ISO 3166-1 alpha-2 codes read only by the country risk
+        lists, never by name matching; the answer's ``jurisdictionRisk`` reports them.
+        A field that does not apply to the subject type is refused with 400 ``sanction.screen_name.failed``,
+        details.issues[].code ``FIELD_NOT_APPLICABLE_FOR_SUBJECT_TYPE``; an invalid code likewise
+        (``NATIONALITY_INVALID``, ``RESIDENCE_COUNTRY_INVALID``,
+        ``REGISTRATION_COUNTRY_INVALID``). A country on the FATF call-for-action list
+        turns an allow into a review (``REVIEW_HIGH_RISK_JURISDICTION``); a country
+        never blocks on its own."""
+        return self._screen("screenName", request, fields, idempotency_key)
+
+    def screen_wallet(
+        self, request: Request = None, *, idempotency_key: Optional[str] = None, **fields: Any
+    ) -> Any:
         """Crypto wallet address (exact match against the listed addresses)."""
-        return self._screen("screenWallet", request, fields)
+        return self._screen("screenWallet", request, fields, idempotency_key)
 
-    def screen_account(self, request: Request = None, **fields: Any) -> Any:
+    def screen_website(
+        self, request: Request = None, *, idempotency_key: Optional[str] = None, **fields: Any
+    ) -> Any:
+        """Website or host against the websites of the active list publication:
+        ``website`` (a URL or host, at most 2048 characters), optional ``customerReference``.
+
+        The host is compared in canonical form (lower case, punycode, no ``www.``, port
+        or path): a hit is the listed host itself (``EXACT_HOST``) or a subdomain of it
+        (``PARENT_DOMAIN``). The answer carries ``screeningRequestId``, ``website``,
+        ``domain``, ``matched``, ``riskScore``, ``decision`` (``review`` or ``allow``,
+        never a block), ``hits`` and the publication evidence.
+
+        ``idempotency_key`` (8–120 printable characters) is sent as the
+        ``Idempotency-Key`` header; nothing is sent without it.
+        """
+        return self._screen("screenWebsite", request, fields, idempotency_key)
+
+    def screen_account(
+        self, request: Request = None, *, idempotency_key: Optional[str] = None, **fields: Any
+    ) -> Any:
         """Bank account / IBAN against your own deny list and account risk data (no list publication)."""
-        return self._screen("screenAccount", request, fields)
+        return self._screen("screenAccount", request, fields, idempotency_key)
 
-    def screen_transaction(self, request: Request = None, **fields: Any) -> Any:
+    def screen_transaction(
+        self, request: Request = None, *, idempotency_key: Optional[str] = None, **fields: Any
+    ) -> Any:
         """Every party and account of a transaction, against one list publication.
 
         At least one of ``parties`` (``name`` required) and ``accounts``
         (``accountType``, ``value``).
         """
-        return self._screen("screenTransaction", request, fields)
+        return self._screen("screenTransaction", request, fields, idempotency_key)
 
-    def screen_public_procurement_ban(self, request: Request = None, **fields: Any) -> Any:
+    def screen_public_procurement_ban(
+        self, request: Request = None, *, idempotency_key: Optional[str] = None, **fields: Any
+    ) -> Any:
         """Public procurement debarment lists, by name and TCKN/VKN (at least one of the three).
 
         The Turkish public procurement list is not published, so
         ``coverageStatus`` is ``PARTIAL`` and ``uncoveredSources`` names it: no
         match is not a clean result for it.
         """
-        return self._screen("screenPublicProcurementBan", request, fields)
+        return self._screen("screenPublicProcurementBan", request, fields, idempotency_key)
 
     def screen_adverse_media(self, request: Request = None, **fields: Any) -> Any:
         """Adverse media. Runs only when your adverse-media policy is enabled."""
@@ -205,10 +268,261 @@ class SanctionClient:
     def iterate_blacklist_entries(self, **filters: Any) -> Iterator[Any]:
         return paginate(lambda page: self.list_blacklist_entries(**page), filters)
 
+    # ── Bulk screening ───────────────────────────────────────────────────────
+    # Writes need ``sanction:batch_screen`` and ``actor_id``, sent as ``X-Actor-Id``
+    # (the person in your organization acting; required with an API key). Reads
+    # need ``sanction:batch_view``. Heavy writes may answer 503
+    # ``sanction.batch.capacity_busy`` with ``Retry-After``.
+
+    def list_catalog(self, *, risk_domain: Optional[str] = None) -> Any:
+        """The lists a bulk screening job can cover: ``{lists}``."""
+        return data_of(self._invoke("listCatalog", {"query": compact({"riskDomain": risk_domain})}))
+
+    def create_batch(
+        self,
+        request: Request = None,
+        *,
+        actor_id: str,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Opens a job (``DRAFT``): ``name``, ``retentionDays`` (1–90, default 30),
+        ``defaultSubjectType``, ``listScope``, ``headlineGroups``. Returns ``{batch}``.
+
+        ``idempotency_key`` (8–160 printable characters) makes a retry return the
+        same job; when omitted a random key is sent, so the SDK's own retries cannot
+        open a second job.
+        """
+        key = idempotency_key if idempotency_key is not None else f"sanction-batch-{uuid.uuid4()}"
+        params = {"actorId": actor_id, "idempotencyKey": key}
+        return data_of(self._invoke("createBatch", params, merge_request(request, fields)))
+
+    def append_batch_rows(self, batch_id: str, *, chunk_no: int, rows: Any, actor_id: str) -> Any:
+        """Adds API rows to a ``DRAFT`` job (``chunk_no`` 0–99, at most 5000 rows): ``{accepted, rowCount}``."""
+        params = {"batchId": batch_id, "actorId": actor_id}
+        return data_of(self._invoke("appendBatchRows", params, {"chunkNo": chunk_no, "rows": rows}))
+
+    def create_batch_upload_session(
+        self,
+        batch_id: str,
+        *,
+        file_name: str,
+        content_type: str,
+        bytes: int,  # noqa: A002 - the wire field
+        sha256: str,
+        actor_id: str,
+    ) -> Any:
+        """File upload, step 1: ``{uploadId, partSize, expiresAt, parts}``. See :meth:`upload_batch_file`."""
+        body = {
+            "fileName": file_name,
+            "contentType": content_type,
+            "bytes": bytes,
+            "sha256": sha256,
+        }
+        return data_of(
+            self._invoke(
+                "createBatchUploadSession", {"batchId": batch_id, "actorId": actor_id}, body
+            )
+        )
+
+    def complete_batch_upload(
+        self, batch_id: str, *, upload_id: str, parts: Any, actor_id: str
+    ) -> Any:
+        """File upload, last step (``parts``: ``[{partNo, etag}]``):
+        ``{batch, columns, suggestedMapping, unmappedColumns, warnings}``."""
+        body = {"uploadId": upload_id, "parts": parts}
+        return data_of(
+            self._invoke("completeBatchUpload", {"batchId": batch_id, "actorId": actor_id}, body)
+        )
+
+    def upload_batch_file(
+        self,
+        batch_id: str,
+        path: Union[str, "os.PathLike[str]"],
+        *,
+        actor_id: str,
+        file_name: Optional[str] = None,
+        content_type: Optional[str] = None,
+    ) -> Any:
+        """Uploads a ``.csv`` or ``.xlsx`` file in one call and returns what
+        :meth:`complete_batch_upload` returns.
+
+        Computes the file's sha256, opens the upload session, PUTs every part to its
+        signed URL and completes the upload. The PUTs go straight to the storage host
+        with only the body and its ``Content-Length``; the access token is never sent
+        there. A failed PUT is not retried and the upload is not completed: call
+        ``upload_batch_file`` again (a new session replaces the open one).
+        """
+        actor = _actor_id(actor_id)
+        name = (file_name or os.path.basename(os.fspath(path))).strip()
+        extension = os.path.splitext(name)[1].lower()
+        if extension not in _BATCH_FILE_TYPES:
+            raise ConfigurationError(f"file_name must end in .csv or .xlsx; got {name!r}.")
+        try:
+            size = os.path.getsize(path)
+            digest = hashlib.sha256()
+            with open(path, "rb") as handle:
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(chunk)
+        except OSError:
+            raise ConfigurationError("The batch file cannot be read.") from None
+        if size < 1:
+            raise ConfigurationError("The batch file is empty.")
+        session = self.create_batch_upload_session(
+            batch_id,
+            file_name=name,
+            content_type=content_type or _BATCH_FILE_TYPES[extension],
+            bytes=size,
+            sha256=digest.hexdigest(),
+            actor_id=actor,
+        )
+        parts = _upload_parts(session, size)
+        uploaded = []
+        with open(path, "rb") as handle:
+            for part in parts:
+                data = handle.read(part["bytes"])
+                if len(data) != part["bytes"]:
+                    raise ConfigurationError(
+                        "The batch file became shorter while it was being uploaded."
+                    )
+                uploaded.append({"partNo": part["partNo"], "etag": self._put_part(part, data)})
+        return self.complete_batch_upload(
+            batch_id, upload_id=session["uploadId"], parts=uploaded, actor_id=actor
+        )
+
+    def set_batch_column_mapping(
+        self,
+        batch_id: str,
+        *,
+        mapping: Mapping[str, str],
+        actor_id: str,
+        default_subject_type: Optional[str] = None,
+    ) -> Any:
+        """Confirms which file column is which field; returns ``{batch}`` (``VALIDATING``)."""
+        if not isinstance(mapping, Mapping):
+            raise ConfigurationError("mapping must be a mapping of column header to field.")
+        body = compact({"mapping": dict(mapping), "defaultSubjectType": default_subject_type})
+        return data_of(
+            self._invoke("setBatchColumnMapping", {"batchId": batch_id, "actorId": actor_id}, body)
+        )
+
+    def get_batch_validation(self, batch_id: str) -> Any:
+        """Validation summary: ``{status, counts, invalidByReason, samples}``."""
+        return data_of(self._invoke("getBatchValidation", {"batchId": batch_id}))
+
+    def get_batch_estimate(self, batch_id: str) -> Any:
+        """What the job will cost: ``{estimateRows, estimateAmountMinor, unitFeeMinor, currency, pricingSource}``."""
+        return data_of(self._invoke("getBatchEstimate", {"batchId": batch_id}))
+
+    def submit_batch(self, batch_id: str, *, estimate_amount_minor: str, actor_id: str) -> Any:
+        """Queues the job, confirming the shown estimate (409 ``sanction.batch.estimate_mismatch``
+        when it changed): ``{batch}``."""
+        if not isinstance(estimate_amount_minor, str) or not _MINOR.match(estimate_amount_minor):
+            raise ConfigurationError(
+                "estimate_amount_minor must be the estimate's integer string in minor units."
+            )
+        body = {"confirmEstimate": True, "estimateAmountMinor": estimate_amount_minor}
+        return data_of(
+            self._invoke("submitBatch", {"batchId": batch_id, "actorId": actor_id}, body)
+        )
+
+    def cancel_batch(self, batch_id: str, *, actor_id: str, reason: Optional[str] = None) -> Any:
+        """Cancels the job; rows screened before stay billed: ``{batch, note}``."""
+        params = {"batchId": batch_id, "actorId": actor_id}
+        return data_of(self._invoke("cancelBatch", params, compact({"reason": reason})))
+
+    def list_batches(self, **filters: Any) -> Page:
+        """Your jobs, newest first. Filters: ``limit``, ``cursor``, ``status`` (one or a list)."""
+        return _to_page(self._invoke("listBatches", {"query": _csv_filters(filters, "status")}))
+
+    def iterate_batches(self, **filters: Any) -> Iterator[Any]:
+        return paginate(lambda page: self.list_batches(**page), filters)
+
+    def get_batch(self, batch_id: str) -> Any:
+        """One job: ``{batch}``."""
+        return data_of(self._invoke("getBatch", {"batchId": batch_id}))
+
+    def list_batch_results(self, batch_id: str, **filters: Any) -> Page:
+        """Result rows without hits. Filters: ``limit``, ``cursor``, ``decision``, ``tier``,
+        ``group``, ``listId``, ``basis``, ``customerReference``, ``status``."""
+        query = _csv_filters(filters, "decision", "status")
+        return _to_page(self._invoke("listBatchResults", {"batchId": batch_id, "query": query}))
+
+    def iterate_batch_results(self, batch_id: str, **filters: Any) -> Iterator[Any]:
+        return paginate(lambda page: self.list_batch_results(batch_id, **page), filters)
+
+    def get_batch_result_row(self, batch_id: str, row_no: int) -> Any:
+        """One result row with its hits: ``{row}``; ``row_no`` starts at 1.
+
+        A row may carry ``jurisdictionRisk``: its countries on the country risk lists,
+        each ``{field, country, listCode, listName, effect, listDate}`` (absent on rows
+        screened before the rule; ``field`` may be empty on older rows).
+        """
+        if isinstance(row_no, bool) or not isinstance(row_no, int) or row_no < 1:
+            raise ConfigurationError(f"row_no must be a positive integer; got {row_no!r}.")
+        return data_of(
+            self._invoke("getBatchResultRow", {"batchId": batch_id, "rowNo": str(row_no)})
+        )
+
+    def get_batch_report_url(
+        self, batch_id: str, format: str, *, lang: Optional[str] = None
+    ) -> Any:  # noqa: A002
+        """A signed report URL (300 s): ``{url, expiresAt, sha256, bytes, fileName}``."""
+        if format not in SanctionBatchReportFormat.ALL:
+            raise ConfigurationError(
+                f"format must be one of {', '.join(SanctionBatchReportFormat.ALL)}."
+            )
+        if lang is not None and lang not in ("tr", "en"):
+            raise ConfigurationError("lang must be tr or en.")
+        params = {"batchId": batch_id, "format": format, "query": compact({"lang": lang})}
+        return data_of(self._invoke("getBatchReportUrl", params))
+
+    def erase_batch(self, batch_id: str, *, actor_id: str, reason: Optional[str] = None) -> Any:
+        """Erases the job's rows, results and reports now: ``{certificate}``."""
+        params = {"batchId": batch_id, "actorId": actor_id}
+        return data_of(self._invoke("eraseBatch", params, compact({"reason": reason})))
+
+    def get_batch_erasure_certificate(self, batch_id: str) -> Any:
+        """The erasure certificate of an erased job: ``{certificate}``."""
+        return data_of(self._invoke("getBatchErasureCertificate", {"batchId": batch_id}))
+
+    def _put_part(self, part: Mapping[str, Any], data: bytes) -> str:
+        """The PUT of one part to its signed URL. Deliberately NOT ``ApiClient.request()``:
+        the access token must never reach the storage host. Returns the ETag verbatim."""
+        if self._config is None:
+            raise ConfigurationError("The batch file upload needs the client configuration.")
+        headers = {"Content-Length": str(len(data))}
+        try:
+            response = self._config.transport.send(
+                "PUT", part["url"], headers, data, self._config.timeout_seconds
+            )
+        except TransportError:
+            raise ApiError("Batch file upload to storage failed without a response.") from None
+        if not response.ok:
+            match = _STORAGE_ERROR_CODE.search(response.text())
+            code = match.group(1) if match else None
+            raise ApiError(
+                f"Batch file upload to storage failed (part {part['partNo']}, HTTP "
+                f"{response.status_code}{', ' + code if code else ''}).",
+                status_code=response.status_code,
+                code=code,
+            )
+        etag = response.header("etag")
+        if not etag:
+            raise ApiError(f"Storage accepted part {part['partNo']} without an ETag.")
+        return etag
+
     # ── the caller ───────────────────────────────────────────────────────────
 
-    def _screen(self, route_name: str, request: Request, fields: Mapping[str, Any]) -> Any:
-        return _screening_data(self._invoke(route_name, None, merge_request(request, fields)))
+    def _screen(
+        self,
+        route_name: str,
+        request: Request,
+        fields: Mapping[str, Any],
+        idempotency_key: Optional[str] = None,
+    ) -> Any:
+        params = None if idempotency_key is None else {"screeningKey": idempotency_key}
+        return _screening_data(self._invoke(route_name, params, merge_request(request, fields)))
 
     def _invoke(
         self,
@@ -219,12 +533,103 @@ class SanctionClient:
         """Sends one route of :data:`SANCTION_ROUTES` after checking the call against it."""
         route = SANCTION_ROUTES[route_name]
         params = params or {}
-        path = fill_path(route["path"], params)
+        actor_id = _actor_id(params.get("actorId")) if route.get("actorId") else None
+        idempotency_key = (
+            _idempotency_key(params.get("idempotencyKey")) if route.get("idempotencyKey") else None
+        )
+        if idempotency_key is None and params.get("screeningKey") is not None:
+            idempotency_key = _screening_idempotency_key(params["screeningKey"])
+        path = fill_path(
+            route["path"],
+            {
+                k: v
+                for k, v in params.items()
+                if k not in ("actorId", "idempotencyKey", "screeningKey")
+            },
+        )
         query = _pick_query(route_name, route, params["query"]) if "query" in params else {}
         payload = None
         if route["method"] != "GET":
             payload = _check_body(route_name, route, body if body is not None else {})
-        return self._api.request(route["method"], path, payload, query=query or None)
+        return self._api.request(
+            route["method"],
+            path,
+            payload,
+            query=query or None,
+            idempotency_key=idempotency_key,
+            actor_id=actor_id,
+        )
+
+
+def _actor_id(value: Any) -> str:
+    actor = value.strip() if isinstance(value, str) else ""
+    if not _ACTOR_ID.match(actor):
+        raise ConfigurationError(
+            "actor_id (X-Actor-Id) is required: the person in your organization acting, "
+            "1-64 characters of letters, digits and . _ @ + -"
+        )
+    return actor
+
+
+def _screening_idempotency_key(value: Any) -> str:
+    """The optional key of a screening (name, wallet, website, account, public procurement
+    ban): 8–120 printable ASCII characters without spaces (the gateway answers 400
+    ``sanction.idempotency_key.invalid`` otherwise)."""
+    key = value.strip() if isinstance(value, str) else ""
+    if not _SCREENING_IDEMPOTENCY_KEY.match(key):
+        raise ConfigurationError(
+            "idempotency_key of a screening must be 8-120 printable ASCII characters without spaces."
+        )
+    return key
+
+
+def _idempotency_key(value: Any) -> str:
+    key = value.strip() if isinstance(value, str) else ""
+    if not _IDEMPOTENCY_KEY.match(key):
+        raise ConfigurationError(
+            "idempotency_key must be 8-160 printable ASCII characters without spaces."
+        )
+    return key
+
+
+def _csv_filters(filters: Mapping[str, Any], *keys: str) -> Dict[str, Any]:
+    """One value or a list, sent comma-separated (the gateway splits it)."""
+    out = dict(filters)
+    for key in keys:
+        value = out.get(key)
+        if isinstance(value, (list, tuple)):
+            joined = ",".join(str(entry).strip() for entry in value if str(entry).strip())
+            out[key] = joined or None
+    return out
+
+
+def _upload_parts(session: Any, size: int) -> List[Dict[str, Any]]:
+    """The session's parts, used only if they are 1..n with http(s) URLs adding up to the file."""
+    parts = session.get("parts") if isinstance(session, Mapping) else None
+    checked: List[Dict[str, Any]] = []
+    usable = (
+        isinstance(session, Mapping)
+        and isinstance(session.get("uploadId"), str)
+        and bool(session.get("uploadId"))
+    )
+    usable = usable and isinstance(parts, list) and len(parts) > 0
+    if usable:
+        for index, part in enumerate(cast(List[Any], parts)):
+            ok = (
+                isinstance(part, Mapping)
+                and part.get("partNo") == index + 1
+                and isinstance(part.get("url"), str)
+                and part["url"].lower().startswith(("https://", "http://"))
+                and isinstance(part.get("bytes"), int)
+                and part["bytes"] > 0
+            )
+            if not ok:
+                usable = False
+                break
+            checked.append({"partNo": part["partNo"], "url": part["url"], "bytes": part["bytes"]})
+    if not usable or sum(part["bytes"] for part in checked) != size:
+        raise ApiError("The batch upload session did not return usable upload parts.")
+    return checked
 
 
 def _check_body(route_name: str, route: Mapping[str, Any], body: Any) -> Dict[str, Any]:

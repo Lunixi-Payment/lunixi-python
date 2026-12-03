@@ -1,4 +1,4 @@
-"""The fraud surface is exactly five routes — measured, not grepped.
+"""The fraud surface is exactly six routes — measured, not grepped.
 
 This lock DRIVES every public method of the fraud client against a recording
 transport and collects the paths that were actually requested. A lock that
@@ -22,6 +22,7 @@ from lunixi.fraud.fraud_client import (
     FraudClient,
     FraudDecisionsClient,
     FraudEventsClient,
+    FraudUkClaimsClient,
 )
 from lunixi.fraud.taxonomy import (
     AUTH_MODE_VALUES,
@@ -49,6 +50,7 @@ EXPECTED_ROUTES = {
     ("GET", "/api/v1/fraud/decision-logs/{id}"),
     ("POST", "/api/v1/fraud/events/transactions"),
     ("POST", "/api/v1/fraud/events/transactions/batch"),
+    ("POST", "/api/v1/fraud/uk-claims"),
 }
 
 _TRACE_ID = "trace-surface-probe"
@@ -78,6 +80,14 @@ def _drive_every_method(transport, client) -> "set[tuple[str, str]]":
     list(fraud.decisions.iterate(limit=1))
     fraud.events.record(event)
     fraud.events.record_batch([event])
+    fraud.uk_claims.open(
+        {
+            "role": "sending",
+            "reportedAt": "2026-11-24T09:15:00Z",
+            "payments": [{"executedAt": "2026-11-23T16:02:00Z", "amountMinor": "250000"}],
+        },
+        actor_id="analyst.surface",
+    )
 
     return {
         _normalize(request.method, request.path)
@@ -102,12 +112,13 @@ def driven_client(client_factory):
         json_response(envelope([{"traceId": _TRACE_ID}])),  # iterate
         json_response(envelope({"eventId": "evt-surface"})),  # record
         json_response(envelope({"total": 1, "inserted": 1, "results": []})),  # record_batch
+        json_response(envelope({"id": "claim-surface", "channel": "api"}), 201),  # uk_claims.open
     ]
     return client_factory(*responses)
 
 
 class TestRouteSurface:
-    def test_the_client_reaches_exactly_the_five_documented_routes(self, driven_client):
+    def test_the_client_reaches_exactly_the_six_documented_routes(self, driven_client):
         transport, client = driven_client
         reached = _drive_every_method(transport, client)
         assert reached == EXPECTED_ROUTES
@@ -155,6 +166,7 @@ class TestRouteSurface:
         assert public(FraudClient) == {"evaluate"}
         assert public(FraudEventsClient) == {"record", "record_batch"}
         assert public(FraudDecisionsClient) == {"list", "get", "latest_for_payment", "iterate"}
+        assert public(FraudUkClaimsClient) == {"open"}
 
 
 class TestTaxonomyCompleteness:
@@ -228,7 +240,7 @@ class TestLockNegativeControl:
             for request in transport.requests
             if "/fraud" in request.path
         }
-        # Only one of the five routes was visited, so the lock's equality
+        # Only one of the six routes was visited, so the lock's equality
         # assertion must not hold.
         assert reached == {("POST", "/api/v1/fraud/decisions/evaluate")}
         assert reached != EXPECTED_ROUTES

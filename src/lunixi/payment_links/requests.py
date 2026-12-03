@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..errors import ConfigurationError
 from ..payments.enabled_installments import validate_enabled_installments
+from ..payments.routing_pin_values import require_routing_pin
 from ..validation import SAFE_INTEGER, amount_minor
 from .values import (
     ASSET_ID_PATTERN,
@@ -312,6 +313,22 @@ class CreatePaymentLinkRequest:
         self._payload["environment"] = _one_of(value, PaymentLinkEnvironment.ALL, "environment")
         return self
 
+    def with_routing(self, value: Any) -> CreatePaymentLinkRequest:
+        """Pins every payment of the link to a provider and/or one of your connections.
+
+        ``value`` is a :class:`~lunixi.payments.RoutingPin` or a mapping, sent
+        as ``checkout.routing``; the payment page never shows it. An update
+        changes it with the whole ``checkout``. The connection must be in the
+        link's environment (otherwise 400 ``payment.routing.pin_mismatch``,
+        ``details.mismatch`` ``ENVIRONMENT``). A target in maintenance or
+        inactive does not stop the link: a ``STRICT`` pin is checked when the
+        buyer pays.
+        """
+        checkout = dict(self._payload.get("checkout") or {})
+        checkout["routing"] = require_routing_pin(value, "checkout.routing")
+        self._payload["checkout"] = checkout
+        return self
+
     def with_amount_minor(self, value: str) -> CreatePaymentLinkRequest:
         self._payload["amountMinor"] = _minor(value, "amountMinor")
         return self
@@ -487,6 +504,9 @@ class CreatePaymentLinkRequest:
             checkout["enabledInstallments"] = validate_enabled_installments(
                 enabled_installments, "checkout.enabledInstallments"
             )
+        routing = (self._payload.get("checkout") or {}).get("routing")
+        if routing is not None:
+            checkout["routing"] = routing
         self._payload["checkout"] = checkout
         return self
 

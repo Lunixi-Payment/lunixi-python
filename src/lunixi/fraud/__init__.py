@@ -1,4 +1,4 @@
-"""The fraud surface: decisions, decision logs and event ingest."""
+"""The fraud surface: decisions, decision logs, event ingest and UK APP claims."""
 
 from .evaluate_request import ALLOWED_FIELDS, FIELD_MAP, to_evaluate_body
 from .fraud_client import (
@@ -6,6 +6,7 @@ from .fraud_client import (
     FraudClient,
     FraudDecisionsClient,
     FraudEventsClient,
+    FraudUkClaimsClient,
 )
 from .fraud_events import FRAUD_EVENT_TYPES, FraudEvents
 from .results import EventBatchResult, EventResult, FraudDecision
@@ -29,6 +30,16 @@ from .taxonomy import (
     Stage,
     Surface,
 )
+from .uk_claim_values import (
+    UK_CLAIM_DEADLINE_KINDS,
+    UK_CLAIM_FIELDS,
+    UK_CLAIM_PAYER_TYPES,
+    UK_CLAIM_PAYMENT_FIELDS,
+    UK_CLAIM_REPORTED_BY,
+    UK_CLAIM_ROLES,
+    UK_CLAIM_SCAM_TYPES,
+    UK_CLAIM_SCHEMES,
+)
 
 __all__ = [
     "ALLOWED_FIELDS",
@@ -38,6 +49,7 @@ __all__ = [
     "FraudClient",
     "FraudDecisionsClient",
     "FraudEventsClient",
+    "FraudUkClaimsClient",
     "FRAUD_EVENT_TYPES",
     "FraudEvents",
     "EventBatchResult",
@@ -61,4 +73,12 @@ __all__ = [
     "SUBJECT_ID_MAX_LENGTH",
     "SURFACE_VALUES",
     "TRANSACTION_REF_MAX_LENGTH",
+    "UK_CLAIM_DEADLINE_KINDS",
+    "UK_CLAIM_FIELDS",
+    "UK_CLAIM_PAYER_TYPES",
+    "UK_CLAIM_PAYMENT_FIELDS",
+    "UK_CLAIM_REPORTED_BY",
+    "UK_CLAIM_ROLES",
+    "UK_CLAIM_SCAM_TYPES",
+    "UK_CLAIM_SCHEMES",
 ]

@@ -13,10 +13,15 @@ Connecting a bank and entering bank credentials happen in the Lunixi
 dashboard only. Another organisation's or the other environment's record is
 404, the same as a record that does not exist.
 
-Money movement lives on two sub-clients, available when the connection offers
-it (``capabilities`` has ``OUTGOING_TRANSFER`` / ``FX_EXCHANGE``):
-``transfers`` (:class:`~lunixi.bank_connect.transfers.BankTransferClient`) and
-``fx`` (:class:`~lunixi.bank_connect.transfers.BankFxClient`).
+Money movement lives on sub-clients, available when the connection offers it
+(``capabilities`` has ``OUTGOING_TRANSFER`` / ``FX_EXCHANGE``): ``transfers``
+(:class:`~lunixi.bank_connect.transfers.BankTransferClient`),
+``transfer_recipients``
+(:class:`~lunixi.bank_connect.transfers.BankTransferRecipientClient`) and
+``fx`` (:class:`~lunixi.bank_connect.transfers.BankFxClient`). The bank's
+merchant (POS) records are read on ``pos_accounts``
+(:class:`~lunixi.bank_connect.pos.BankPosClient`) when the connection has
+``POS_ACQUIRING``.
 
 Single-record answers are the envelope's ``data``; list calls return a
 :class:`~lunixi.http.envelope.Page`. Filters are checked before anything is
@@ -48,7 +53,8 @@ from ..api_client import ApiClient
 from ..errors import ConfigurationError
 from ..http.envelope import Page
 from ..validation import amount_minor
-from .transfers import BankFxClient, BankTransferClient
+from .pos import BankPosClient
+from .transfers import BankFxClient, BankTransferClient, BankTransferRecipientClient
 from .values import (
     BANK_CONNECT_BOOKED_RANGE_MAX_DAYS,
     BANK_CONNECT_CURSOR_MAX_LENGTH,
@@ -68,14 +74,18 @@ _DAY_SECONDS = 24 * 60 * 60
 
 
 class BankConnectClient:
-    """Banks, connections, accounts, balances and transactions; ``transfers`` and ``fx``."""
+    """Banks, connections, accounts, balances and transactions; ``transfers``, ``fx`` and ``pos_accounts``."""
 
     def __init__(self, api: ApiClient) -> None:
         self._api = api
         #: Outgoing transfers from a connected account (``bank-connect:transfer``).
         self.transfers = BankTransferClient(api)
+        #: Saved transfer recipients (``bank-connect:transfer``).
+        self.transfer_recipients = BankTransferRecipientClient(api)
         #: Currency exchange between two of your accounts on one connection (``bank-connect:transfer``).
         self.fx = BankFxClient(api)
+        #: The bank's merchant (POS) records on a ``POS_ACQUIRING`` connection.
+        self.pos_accounts = BankPosClient(api)
 
     def list_banks(self, **filters: Any) -> Page:
         """The bank catalogue: whether each bank can be connected and what is read from it."""

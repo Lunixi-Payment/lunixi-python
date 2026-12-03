@@ -15,7 +15,7 @@ from __future__ import annotations
 import datetime as _dt
 import re
 from types import MappingProxyType
-from typing import Any, Callable, Dict, Iterator, Mapping, Optional
+from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Tuple
 
 from .errors import ConfigurationError
 from .http.envelope import Page, data_of, page_info_of
@@ -284,8 +284,13 @@ def send_route(
     query: Optional[Mapping[str, Any]] = None,
     body: Any = None,
     idempotency_key: Optional[str] = None,
+    null_fields: Tuple[str, ...] = (),
 ) -> Any:
     """Sends one route of a table after checking the call against it; returns the envelope.
+
+    A ``None`` body field is left out, except the fields named in
+    ``null_fields``: those are sent as an explicit JSON ``null`` (a required
+    one is then present).
 
     The subscription and marketplace contracts carry money members: on those
     paths the body, the filters and the answer are checked with
@@ -295,7 +300,7 @@ def send_route(
     path = fill_path(route["path"], params or {})
     key = _check_idempotency_key(name, route.get("idempotencyKey", "none"), idempotency_key)
     filters = None if query is None else _pick_query(name, route, query)
-    payload = _build_body(name, route, body)
+    payload = _build_body(name, route, body, null_fields)
     money = _WIRE_MONEY_PATH.match(route["path"]) is not None
     if money:
         validate_wire_money(payload)
@@ -313,14 +318,20 @@ def send_route(
     return response
 
 
-def _build_body(name: str, route: Mapping[str, Any], body: Any) -> Optional[Dict[str, Any]]:
+def _build_body(
+    name: str, route: Mapping[str, Any], body: Any, null_fields: Tuple[str, ...] = ()
+) -> Optional[Dict[str, Any]]:
     if "required" in route or "optional" in route:
+        source = plain_mapping(body if body is not None else {}, f"{name} body")
+        explicit_null = [key for key in null_fields if key in source and source[key] is None]
         plain = _route_fields(
             name,
-            plain_mapping(body if body is not None else {}, f"{name} body"),
-            route.get("required", ()),
+            source,
+            [key for key in route.get("required", ()) if key not in explicit_null],
             route.get("optional", ()),
         )
+        for key in explicit_null:
+            plain[key] = None
         return None if route.get("optionalBody") and not plain else plain
     if route.get("free"):
         plain = compact(

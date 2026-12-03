@@ -1,6 +1,6 @@
 """The customer-facing fraud surface.
 
-🔴 THIS SURFACE IS EXACTLY FIVE ROUTES. They are the documented machine
+🔴 THIS SURFACE IS EXACTLY SIX ROUTES. They are the documented machine
 surface, and nothing else belongs here:
 
 ===========================================  ==================================
@@ -9,6 +9,7 @@ surface, and nothing else belongs here:
 ``GET  /api/v1/fraud/decision-logs/{id}``     :meth:`FraudDecisionsClient.get`
 ``POST /api/v1/fraud/events/transactions``    :meth:`FraudEventsClient.record`
 ``POST .../events/transactions/batch``        :meth:`FraudEventsClient.record_batch`
+``POST /api/v1/fraud/uk-claims``              :meth:`FraudUkClaimsClient.open`
 ===========================================  ==================================
 
 The console's own routes are NOT a customer surface. They are not published
@@ -30,8 +31,15 @@ from ..http.envelope import Page, data_of
 from ..http.transport import encode_path_segment
 from .evaluate_request import to_evaluate_body
 from .results import EventBatchResult, EventResult, FraudDecision
+from .uk_claim_request import to_actor_id, to_uk_claim_body
 
-__all__ = ["FraudClient", "FraudEventsClient", "FraudDecisionsClient", "EVENT_BATCH_LIMIT"]
+__all__ = [
+    "FraudClient",
+    "FraudEventsClient",
+    "FraudDecisionsClient",
+    "FraudUkClaimsClient",
+    "EVENT_BATCH_LIMIT",
+]
 
 _BASE = "/api/v1/fraud"
 
@@ -204,18 +212,59 @@ class FraudDecisionsClient:
             cursor = page.next_cursor
 
 
+class FraudUkClaimsClient:
+    """UK APP reimbursement claims.
+
+    Opening a claim is the only claim action available with an API key; the
+    assessment, approval, milestones and clock stops are done in the panel.
+    """
+
+    def __init__(self, api: ApiClient) -> None:
+        self._api = api
+
+    def open(self, claim: Mapping[str, Any], *, actor_id: str) -> Dict[str, Any]:
+        """Records a UK APP reimbursement claim and returns the claim view.
+
+        The view carries ``id``, ``caseId``, ``regime``, ``claimState``,
+        ``amounts``, ``deadlines``, ``deadlineAlerts`` and ``channel: "api"``.
+        Sending the same ``externalClaimRef`` again returns the existing claim.
+
+        Args:
+            claim: The claim body, with the API's camelCase keys. ``role``,
+                ``reportedAt`` and 1-200 ``payments`` (each with
+                ``executedAt`` and ``amountMinor``) are required. Amounts are
+                minor-unit strings (``"250000"`` = 2,500.00 GBP); the currency
+                is GBP only. Your account comes from the access token, so
+                ``merchantId`` / ``tenantId`` are not accepted.
+            actor_id: Sent as ``X-Actor-Id``: the analyst recording the claim,
+                stored as your declaration. Required with an API key; 1-64
+                characters of letters, digits and ``. _ @ + -``.
+
+        Raises:
+            ConfigurationError: for an invalid ``actor_id`` or claim body,
+                before any request is sent.
+        """
+        actor = to_actor_id(actor_id)
+        body = to_uk_claim_body(claim)
+        response = self._api.request("POST", f"{_BASE}/uk-claims", body, actor_id=actor)
+        payload = data_of(response)
+        return dict(payload) if isinstance(payload, Mapping) else {}
+
+
 class FraudClient:
     """Entry point for the fraud surface.
 
     Attributes:
         events: :class:`FraudEventsClient` — event ingest.
         decisions: :class:`FraudDecisionsClient` — stored decision logs.
+        uk_claims: :class:`FraudUkClaimsClient` — UK APP reimbursement claims.
     """
 
     def __init__(self, api: ApiClient) -> None:
         self._api = api
         self.events = FraudEventsClient(api)
         self.decisions = FraudDecisionsClient(api)
+        self.uk_claims = FraudUkClaimsClient(api)
 
     def evaluate(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> FraudDecision:
         """Evaluates a transaction and returns the decision.

@@ -290,6 +290,22 @@ if not is_clear_screening(result):
 
 Screening returns matches, not verdicts. `is_clear_screening()` is true only when there is no match or hit, no blocking flag or decision, and — where coverage is reported — `coverageStatus` is `COMPLETE`; a `PARTIAL` or `DEGRADED` screening is never clear. A screening that could not run raises (HTTP 503, or a 2xx answer whose `status` is not `success`); it never comes back as an empty result. Bodies and filters are checked against `SANCTION_ROUTES`: unknown or missing fields, an empty "at least one of" group, nested row fields and values outside `SANCTION_VALUE_SETS` raise `ConfigurationError`.
 
+Country risk: `screen_name()` also takes `nationality`, `residence_country` (a person) and `registration_country` (an organization), ISO 3166-1 alpha-2, compared only with the country risk lists (`SanctionJurisdictionListCode`) and never read by name matching. The answer's `jurisdictionRisk` holds `ruleVersion`, `status`, `subjectCountries`, `matches`, `lists`, `effect` and `decisionRaised`. A country on the FATF call-for-action list turns an `allow` into a `review` (`REVIEW_HIGH_RISK_JURISDICTION`); the FATF increased-monitoring list and the EU high-risk third countries are information only; a country never blocks. A field that does not apply to the subject type, or an invalid code, is refused with 400 `sanction.screen_name.failed` (`details.issues[].code`: `FIELD_NOT_APPLICABLE_FOR_SUBJECT_TYPE`, `NATIONALITY_INVALID`, `RESIDENCE_COUNTRY_INVALID`, `REGISTRATION_COUNTRY_INVALID`). Bulk rows and column mapping take the same three fields.
+
+```python
+from lunixi.sanction import SanctionWebsiteMatchType
+
+site = client.sanction().screen_website(
+    website="https://www.example.com/path", customer_reference="customer-42", idempotency_key="site-check-customer-42"
+)
+# site["domain"]: the compared host; site["hits"][i]["matchType"]: EXACT_HOST or PARENT_DOMAIN;
+# site["decision"]: review or allow (never a block)
+```
+
+Webhook `SanctionEvents.MONITORING_JURISDICTION_RISK_FOUND` (`sanction.monitoring.jurisdiction_risk_found`): a monitored subject's country entered the FATF call-for-action list.
+
+`screen_name()`, `screen_wallet()`, `screen_website()`, `screen_account()`, `screen_transaction()` and `screen_public_procurement_ban()` take an optional `idempotency_key=`, sent as the `Idempotency-Key` header (8–120 printable ASCII characters without spaces; otherwise 400 `sanction.idempotency_key.invalid`); without it no header is sent. A bulk row read with `get_batch_result_row()` may carry `jurisdictionRisk` (`field`, `country`, `listCode`, `listName`, `effect`, `listDate`); the rows of `list_batch_results()` do not.
+
 ## Insurance
 
 `client.insurance()` offers insurance for basket items, turns a quote into an order, follows its policies and documents, and submits leads for types sold by request only. Every call is signed.
@@ -500,3 +516,7 @@ The shared form owns enabled methods, multi-card, installments and insurance in 
 Historical 0.2.1 focused checks: 27 SDK/native Django/FastAPI/Flask cases passed; prior full 0.2.0 verification remains the baseline. No live merchant charge or broad new merchant acceptance was run.
 
 Before upgrading from 0.x, follow [the money-string migration](MIGRATION-1.0.md).
+
+### Card rewards
+
+See [Card rewards](docs/card-rewards.md) for signed balance queries, approved reward selections on direct or split payments, and allocation reporting.

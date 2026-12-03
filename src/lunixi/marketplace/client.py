@@ -40,6 +40,8 @@ from ..api_client import ApiClient
 from ..errors import ApiError, ConfigurationError
 from ..http.envelope import Page
 from ..payments.order_details import assert_order_details
+from ..payments.payment_method_values import PaymentMethod
+from ..payments.routing_pin_values import assert_routing_pin_field
 from ..validation import amount_minor, validate_money_fields
 from .values import (
     MARKETPLACE_CHARGE_REQUIRED_FIELDS,
@@ -92,6 +94,7 @@ class MarketplaceClient:
             _wire_body(request, "createCheckoutIntent request"), sellers, multi_seller_policy
         )
         assert_order_details(body, "A marketplace payment intent", checkout_intent=True)
+        assert_routing_pin_field(body)
         response = _call(
             self._api, "createCheckoutIntent", body=body, idempotency_key=idempotency_key
         )
@@ -123,6 +126,7 @@ class MarketplaceClient:
         body = _wire_body(payload, "chargeMarketplaceCard payload")
         _assert_charge_amount(body)
         assert_order_details(body, "A marketplace card charge")
+        assert_routing_pin_field(body, payment_method=PaymentMethod.CARD)
         name = "chargeMarketplaceCard3d" if three_ds else "chargeMarketplaceCard2d"
         return _call(self._api, name, body=body, idempotency_key=idempotency_key)
 

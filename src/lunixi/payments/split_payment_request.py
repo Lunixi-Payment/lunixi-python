@@ -13,6 +13,7 @@ from .payment_method_values import (
     require_provider_code,
 )
 from .promissory_note_values import require_note_count
+from .routing_pin_values import require_routing_pin
 from .split_payment_values import SPLIT_LEG_BLOCK_FIELDS, assert_split_payment_payload
 
 __all__ = ["SplitPaymentRequest"]
@@ -86,8 +87,13 @@ class SplitPaymentRequest:
         force3d: Optional[bool] = None,
         installment: Optional[int] = None,
         installment_quote_token: Optional[str] = None,
+        routing: Optional[Any] = None,
     ) -> SplitPaymentRequest:
-        """A stored card leg (``cardToken`` of a card saved for ``owner_ref``)."""
+        """A stored card leg (``cardToken`` of a card saved for ``owner_ref``).
+
+        ``routing`` (a :class:`~lunixi.payments.RoutingPin` or a mapping) pins
+        this leg to a provider and/or one of your connections.
+        """
         leg: Dict[str, Any] = {"cardToken": card_token, "amount": amount}
         if force3d is not None:
             leg["force3D"] = force3d
@@ -95,6 +101,8 @@ class SplitPaymentRequest:
             leg["installment"] = installment
         if installment_quote_token is not None:
             leg["installmentQuoteToken"] = installment_quote_token
+        if routing is not None:
+            leg["routing"] = require_routing_pin(routing, f"legs[{len(self._legs)}].routing")
         self._legs.append(leg)
         return self
 
@@ -104,8 +112,15 @@ class SplitPaymentRequest:
         provider_code: str,
         amount: str,
         fields: Optional[Mapping[str, Any]] = None,
+        *,
+        routing: Optional[Any] = None,
     ) -> SplitPaymentRequest:
-        """A non-card leg with its provider code and the provider's ``inputFields`` values."""
+        """A non-card leg with its provider code and the provider's ``inputFields`` values.
+
+        ``routing`` pins the leg to one of the provider's connections
+        (``{"credentialId", "mode"?}``; a ``providerCode`` in it must equal
+        ``provider_code``).
+        """
         code = normalize_payment_method(payment_method)
         if code == PaymentMethod.CARD:
             raise ConfigurationError("Use add_card_leg(card_token, amount) for a card leg.")
@@ -126,7 +141,10 @@ class SplitPaymentRequest:
         }
         if code == PaymentMethod.PROMISSORY_NOTE and "noteCount" in block:
             block["noteCount"] = require_note_count(block["noteCount"], f"{block_name}.noteCount")
-        self._legs.append({"paymentMethod": code, "amount": amount, block_name: block})
+        leg: Dict[str, Any] = {"paymentMethod": code, "amount": amount, block_name: block}
+        if routing is not None:
+            leg["routing"] = require_routing_pin(routing, f"legs[{len(self._legs)}].routing")
+        self._legs.append(leg)
         return self
 
     def to_dict(self) -> Dict[str, Any]:

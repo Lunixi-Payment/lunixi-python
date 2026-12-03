@@ -28,6 +28,7 @@ from .payment_method_values import (
     require_provider_code,
 )
 from .promissory_note_values import require_note_count
+from .routing_pin_values import assert_routing_pin_field
 
 __all__ = [
     "SplitPaymentStatus",
@@ -171,13 +172,22 @@ SPLIT_LEG_BLOCK_FIELDS: Tuple[str, ...] = ("mobileBilling", "wallet", "promissor
 SPLIT_PAYMENT_LEG_FIELDS: Tuple[str, ...] = (
     "paymentMethod",
     "cardToken",
+    "card",
+    "cardRewardSelection",
     "amount",
     "force3D",
     "installment",
     "installmentQuoteToken",
+    "routing",
 ) + SPLIT_LEG_BLOCK_FIELDS
 
-_SPLIT_CARD_LEG_ONLY_FIELDS = ("cardToken", "force3D", "installmentQuoteToken")
+_SPLIT_CARD_LEG_ONLY_FIELDS = (
+    "cardToken",
+    "card",
+    "cardRewardSelection",
+    "force3D",
+    "installmentQuoteToken",
+)
 
 #: Filters of ``GET /payments/split``.
 LIST_SPLIT_PAYMENTS_FILTERS: Tuple[str, ...] = (
@@ -228,7 +238,30 @@ def _is_card_leg(leg: Mapping[str, Any]) -> bool:
 
 
 def _assert_card_leg(leg: Mapping[str, Any], path: str) -> None:
-    _bounded_text(leg.get("cardToken"), f"{path}.cardToken", _CARD_TOKEN_MAX_LENGTH)
+    if leg.get("card") is not None:
+        card = leg["card"]
+        if (
+            leg.get("cardToken") is not None
+            or not isinstance(card, Mapping)
+            or not all(
+                card.get(key) for key in ("cardNumber", "expireMonth", "expireYear", "cvcNumber")
+            )
+        ):
+            raise ConfigurationError(
+                "A split leg requires either a new card or a stored card token."
+            )
+    else:
+        _bounded_text(leg.get("cardToken"), f"{path}.cardToken", _CARD_TOKEN_MAX_LENGTH)
+    if "cardRewardSelection" in leg:
+        reward = leg["cardRewardSelection"]
+        if (
+            not isinstance(reward, Mapping)
+            or not isinstance(reward.get("selectionId"), str)
+            or not leg.get("card")
+            or leg.get("force3D")
+        ):
+            raise ConfigurationError("Invalid reward card leg.")
+        amount_minor(reward.get("amountMinor"))
     block = next((name for name in SPLIT_LEG_BLOCK_FIELDS if _given(leg.get(name))), None)
     if block:
         raise ConfigurationError(f"{path} is a card leg and cannot carry the '{block}' block.")
@@ -360,11 +393,19 @@ def assert_split_payment_payload(body: Any) -> None:
         legs_total += int(amount_minor(leg.get("amount")))
         if _is_card_leg(leg):
             _assert_card_leg(leg, path)
-            if leg["cardToken"] in card_tokens:
+            assert_routing_pin_field(leg, f"{path}.routing", payment_method=PaymentMethod.CARD)
+            card_identity = leg.get("cardToken") or "new:" + leg["card"]["cardNumber"]
+            if card_identity in card_tokens:
                 raise ConfigurationError(f"{path}: the same card is used in more than one leg.")
-            card_tokens.add(leg["cardToken"])
+            card_tokens.add(card_identity)
             continue
         provider_code = _assert_method_leg(leg, path)
+        assert_routing_pin_field(
+            leg,
+            f"{path}.routing",
+            payment_method=leg.get("paymentMethod"),
+            block_provider_code=provider_code,
+        )
         if provider_code in providers:
             raise ConfigurationError(
                 f"{path}: provider {provider_code} is used in more than one leg; "

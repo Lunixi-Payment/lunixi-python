@@ -21,6 +21,7 @@ __all__ = [
     "PaymentMethod",
     "PAYMENT_METHOD_ALIASES",
     "PaymentActionType",
+    "PaymentPendingActionCode",
     "ProviderSelection",
     "ProviderSelectionMode",
     "MethodInputFieldType",
@@ -101,6 +102,29 @@ class PaymentActionType:
     INPUT = "INPUT"
 
 
+class PaymentPendingActionCode:
+    """The envelope ``code`` of ``payments().void()`` on a ``PROCESSING`` payment with an open request.
+
+    An open request waiting for the buyer (Request to Pay approval, bank
+    transfer instruction, QR) is cancelled through the shared cancellation.
+    Follow the final result with ``payments().get()`` or the webhook.
+    """
+
+    #: The request was closed, no money moved; the payment is ``FAILED``.
+    CANCELLED = "payment.pending_action.cancelled"
+    #: The buyer paid during the cancellation; the payment is ``CAPTURED``.
+    ALREADY_COMPLETED = "payment.pending_action.already_completed"
+    #: The provider does not withdraw the request now; it stays open (the buyer can reject it).
+    NOT_CANCELLABLE = "payment.pending_action.not_cancellable"
+    #: The result is being verified; the payment is ``NEEDS_RECONCILIATION``.
+    CANCEL_UNCONFIRMED = "payment.pending_action.cancel_unconfirmed"
+    #: Nothing open to cancel.
+    NOT_OPEN = "payment.pending_action.not_open"
+    #: The request is being processed; try again in a few seconds.
+    BUSY = "payment.pending_action.busy"
+    ALL = (CANCELLED, ALREADY_COMPLETED, NOT_CANCELLABLE, CANCEL_UNCONFIRMED, NOT_OPEN, BUSY)
+
+
 class ProviderSelection:
     """``providerSelection`` of a method in ``payments().list_payment_methods()``."""
 
@@ -160,6 +184,8 @@ _FIELDS_WITHOUT_BLOCKS: Tuple[str, ...] = (
     "installment",
     "installmentQuoteToken",
     "force3D",
+    "cardRewardSelection",
+    "routing",
     "metadata",
 )
 
@@ -179,7 +205,13 @@ METHOD_BLOCK_FIELDS: Tuple[str, ...] = (
 DIRECT_METHOD_PAYMENT_FIELDS: Tuple[str, ...] = _FIELDS_WITHOUT_BLOCKS + METHOD_BLOCK_FIELDS
 
 #: Fields that belong to a card payment only (``paymentMethod: CARD``).
-CARD_ONLY_FIELDS: Tuple[str, ...] = ("card", "installment", "installmentQuoteToken", "force3D")
+CARD_ONLY_FIELDS: Tuple[str, ...] = (
+    "card",
+    "installment",
+    "installmentQuoteToken",
+    "force3D",
+    "cardRewardSelection",
+)
 
 #: Body fields of an action confirm that a merchant server sends. The hosted
 #: form's token fields are never sent with a signed request.

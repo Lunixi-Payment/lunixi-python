@@ -149,7 +149,13 @@ def test_field_lists():
     assert DIRECT_METHOD_PAYMENT_FIELDS[-len(METHOD_BLOCK_FIELDS) :] == METHOD_BLOCK_FIELDS
     for field in ("paymentMethod", "amount", "currency", "orderId", "card", "metadata"):
         assert field in DIRECT_METHOD_PAYMENT_FIELDS
-    assert CARD_ONLY_FIELDS == ("card", "installment", "installmentQuoteToken", "force3D")
+    assert CARD_ONLY_FIELDS == (
+        "card",
+        "installment",
+        "installmentQuoteToken",
+        "force3D",
+        "cardRewardSelection",
+    )
     assert PAYMENT_ACTION_CONFIRM_FIELDS == ("otp", "consentAccepted", "fields")
     assert SPLIT_LEG_BLOCK_FIELDS == ("mobileBilling", "wallet", "promissoryNote")
     assert SHOPPING_LOAN_MAX_BASKET_ITEMS == 100
@@ -1071,3 +1077,18 @@ def test_reference_refuses_an_invalid_district_code(client_factory, code):
     with pytest.raises(ConfigurationError):
         client.reference().list_neighborhoods(code)
     assert transport.requests == []
+
+
+def test_card_rewards_signed_reads(client_factory, test_key_pair):
+    _, public_key = test_key_pair
+    transport, client = client_factory(json_response(envelope({})), json_response(envelope({})))
+    body = {"orderId": "rewards", "amount": "10000", "currency": "TRY"}
+    for method, path in [
+        (client.payments().list_card_rewards, "options"),
+        (client.payments().query_card_rewards, "query"),
+    ]:
+        method(body)
+        assert urlsplit(transport.last.url).path == "/api/v1/payments/direct/rewards/" + path
+        assert_signed(transport.last, public_key)
+    with pytest.raises(ConfigurationError):
+        client.payments().list_card_rewards({**body, "amount": 10000})

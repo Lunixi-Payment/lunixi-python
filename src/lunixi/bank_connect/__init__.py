@@ -1,14 +1,17 @@
-"""Bank accounts: connected accounts, balances and transactions, outgoing transfers and currency exchange.
+"""Bank accounts: connected accounts, balances and transactions, transfers, exchange and POS records.
 
 Reach it as ``client.bank_connect()``; see
 :class:`~lunixi.bank_connect.client.BankConnectClient` (reads),
-:class:`~lunixi.bank_connect.transfers.BankTransferClient` (``.transfers``) and
-:class:`~lunixi.bank_connect.transfers.BankFxClient` (``.fx``).
+:class:`~lunixi.bank_connect.transfers.BankTransferClient` (``.transfers``),
+:class:`~lunixi.bank_connect.transfers.BankTransferRecipientClient`
+(``.transfer_recipients``), :class:`~lunixi.bank_connect.transfers.BankFxClient`
+(``.fx``) and :class:`~lunixi.bank_connect.pos.BankPosClient` (``.pos_accounts``).
 """
 
 from .client import BankConnectClient
-from .events import BankAccountTransactionReceived, BankTransferWebhookData
-from .transfers import BankFxClient, BankTransferClient
+from .events import BankAccountTransactionReceived, BankPosDayClosed, BankTransferWebhookData
+from .pos import BankPosClient
+from .transfers import BankFxClient, BankTransferClient, BankTransferRecipientClient
 from .values import (
     BANK_CONNECT_BOOKED_RANGE_MAX_DAYS,
     BANK_CONNECT_CURSOR_MAX_LENGTH,
@@ -17,27 +20,44 @@ from .values import (
     BANK_CONNECT_FILTERS,
     BANK_CONNECT_MAX_ACCOUNT_FILTER,
     BANK_CONNECT_MAX_LIMIT,
+    BANK_POS_CARD_BRAND_PATTERN,
+    BANK_POS_EVENT_PATTERN,
+    BANK_POS_EVENT_TYPES,
+    BANK_POS_FILTERS,
+    BANK_POS_TRANSACTION_RANGE_MAX_DAYS,
     BANK_TRANSFER_DESCRIPTION_MAX,
     BANK_TRANSFER_EVENT_PATTERN,
     BANK_TRANSFER_EVENT_TYPES,
     BANK_TRANSFER_IBAN_MAX,
     BANK_TRANSFER_IDEMPOTENCY_KEY_PATTERN,
     BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN,
+    BANK_TRANSFER_RECEIVER_FIELDS,
     BANK_TRANSFER_RECEIVER_NAME_MAX,
     BANK_TRANSFER_RECEIVER_NAME_MIN,
+    BANK_TRANSFER_RECIPIENT_NICKNAME_MAX,
+    BANK_TRANSFER_RECIPIENT_SEARCH_MAX,
     BANK_TRANSFER_ROUTES,
     BankAccountStatus,
     BankAvailability,
     BankCapability,
     BankConnectEvents,
     BankConnectionStatus,
+    BankFastStatus,
     BankFxOrderStatus,
     BankFxRequestedSide,
+    BankPosChannel,
+    BankPosDayStatus,
+    BankPosEvents,
+    BankPosRecordStatus,
+    BankPosTransactionSource,
+    BankPosTransactionType,
     BankSyncStatus,
     BankTransactionDirection,
     BankTransactionType,
+    BankTransferArrival,
     BankTransferEvents,
     BankTransferInitiatedVia,
+    BankTransferPreviewNote,
     BankTransferRail,
     BankTransferStatus,
 )
@@ -45,9 +65,12 @@ from .values import (
 __all__ = [
     "BankConnectClient",
     "BankTransferClient",
+    "BankTransferRecipientClient",
     "BankFxClient",
+    "BankPosClient",
     "BankAccountTransactionReceived",
     "BankTransferWebhookData",
+    "BankPosDayClosed",
     "BankConnectionStatus",
     "BankAccountStatus",
     "BankTransactionDirection",
@@ -63,8 +86,22 @@ __all__ = [
     "BANK_CONNECT_MAX_ACCOUNT_FILTER",
     "BANK_CONNECT_BOOKED_RANGE_MAX_DAYS",
     "BANK_CONNECT_CURSOR_MAX_LENGTH",
+    "BankPosTransactionType",
+    "BankPosChannel",
+    "BankPosTransactionSource",
+    "BankPosRecordStatus",
+    "BankPosDayStatus",
+    "BankPosEvents",
+    "BANK_POS_EVENT_PATTERN",
+    "BANK_POS_EVENT_TYPES",
+    "BANK_POS_CARD_BRAND_PATTERN",
+    "BANK_POS_FILTERS",
+    "BANK_POS_TRANSACTION_RANGE_MAX_DAYS",
     "BankTransferStatus",
     "BankTransferRail",
+    "BankTransferArrival",
+    "BankFastStatus",
+    "BankTransferPreviewNote",
     "BankTransferInitiatedVia",
     "BankFxOrderStatus",
     "BankFxRequestedSide",
@@ -78,4 +115,7 @@ __all__ = [
     "BANK_TRANSFER_RECEIVER_NAME_MAX",
     "BANK_TRANSFER_IBAN_MAX",
     "BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN",
+    "BANK_TRANSFER_RECEIVER_FIELDS",
+    "BANK_TRANSFER_RECIPIENT_NICKNAME_MAX",
+    "BANK_TRANSFER_RECIPIENT_SEARCH_MAX",
 ]

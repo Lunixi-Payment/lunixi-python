@@ -29,8 +29,22 @@ __all__ = [
     "BANK_CONNECT_MAX_ACCOUNT_FILTER",
     "BANK_CONNECT_BOOKED_RANGE_MAX_DAYS",
     "BANK_CONNECT_CURSOR_MAX_LENGTH",
+    "BankPosTransactionType",
+    "BankPosChannel",
+    "BankPosTransactionSource",
+    "BankPosRecordStatus",
+    "BankPosDayStatus",
+    "BankPosEvents",
+    "BANK_POS_EVENT_PATTERN",
+    "BANK_POS_EVENT_TYPES",
+    "BANK_POS_CARD_BRAND_PATTERN",
+    "BANK_POS_FILTERS",
+    "BANK_POS_TRANSACTION_RANGE_MAX_DAYS",
     "BankTransferStatus",
     "BankTransferRail",
+    "BankTransferArrival",
+    "BankFastStatus",
+    "BankTransferPreviewNote",
     "BankTransferInitiatedVia",
     "BankFxOrderStatus",
     "BankFxRequestedSide",
@@ -44,6 +58,9 @@ __all__ = [
     "BANK_TRANSFER_RECEIVER_NAME_MAX",
     "BANK_TRANSFER_IBAN_MAX",
     "BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN",
+    "BANK_TRANSFER_RECEIVER_FIELDS",
+    "BANK_TRANSFER_RECIPIENT_NICKNAME_MAX",
+    "BANK_TRANSFER_RECIPIENT_SEARCH_MAX",
 ]
 
 
@@ -138,7 +155,8 @@ class BankCapability:
 
     ``OUTGOING_TRANSFER`` and ``FX_EXCHANGE``: the connection can send
     transfers (``bank_connect().transfers``) and exchange currency
-    (``bank_connect().fx``).
+    (``bank_connect().fx``). ``POS_ACQUIRING``: the bank's merchant (POS)
+    records are read (``bank_connect().pos_accounts``); it cannot be turned off.
     """
 
     ACCOUNT_LIST = "ACCOUNT_LIST"
@@ -146,7 +164,8 @@ class BankCapability:
     TRANSACTIONS = "TRANSACTIONS"
     OUTGOING_TRANSFER = "OUTGOING_TRANSFER"
     FX_EXCHANGE = "FX_EXCHANGE"
-    ALL = (ACCOUNT_LIST, BALANCE, TRANSACTIONS, OUTGOING_TRANSFER, FX_EXCHANGE)
+    POS_ACQUIRING = "POS_ACQUIRING"
+    ALL = (ACCOUNT_LIST, BALANCE, TRANSACTIONS, OUTGOING_TRANSFER, FX_EXCHANGE, POS_ACQUIRING)
 
 
 class BankSyncStatus:
@@ -203,6 +222,50 @@ class BankTransferRail:
     EFT = "EFT"
     UNKNOWN = "UNKNOWN"
     ALL = (INTERNAL, INTRABANK, FAST, EFT, UNKNOWN)
+
+
+class BankTransferArrival:
+    """When a previewed transfer arrives: ``INSTANT`` (internal, same bank, FAST) or ``BANK_HOURS`` (EFT)."""
+
+    INSTANT = "INSTANT"
+    BANK_HOURS = "BANK_HOURS"
+    UNKNOWN = "UNKNOWN"
+    ALL = (INSTANT, BANK_HOURS, UNKNOWN)
+
+
+class BankFastStatus:
+    """The receiving bank's FAST status in a route preview; ``UNKNOWN`` means EFT is used (safe default)."""
+
+    ACTIVE = "ACTIVE"
+    NOT_PARTICIPANT = "NOT_PARTICIPANT"
+    OUT_OF_SERVICE = "OUT_OF_SERVICE"
+    UNKNOWN = "UNKNOWN"
+    ALL = (ACTIVE, NOT_PARTICIPANT, OUT_OF_SERVICE, UNKNOWN)
+
+
+class BankTransferPreviewNote:
+    """Machine codes in ``transfers.preview()["notes"]``; they explain why a route was chosen."""
+
+    OWN_ACCOUNT_INTERNAL = "own_account_internal"
+    OWN_ACCOUNT_OTHER_CONNECTION = "own_account_other_connection"
+    OWN_ACCOUNT_CURRENCY_MISMATCH = "own_account_currency_mismatch"
+    FAST_LIMIT_EXCEEDED = "fast_limit_exceeded"
+    FAST_RECEIVER_NOT_PARTICIPANT = "fast_receiver_not_participant"
+    FAST_RECEIVER_OUT_OF_SERVICE = "fast_receiver_out_of_service"
+    FAST_PARTICIPANTS_UNKNOWN = "fast_participants_unknown"
+    FAST_SENDER_IDENTITY_MISSING = "fast_sender_identity_missing"
+    EFT_LARGE_AMOUNT_DESCRIPTION_REQUIRED = "eft_large_amount_description_required"
+    ALL = (
+        OWN_ACCOUNT_INTERNAL,
+        OWN_ACCOUNT_OTHER_CONNECTION,
+        OWN_ACCOUNT_CURRENCY_MISMATCH,
+        FAST_LIMIT_EXCEEDED,
+        FAST_RECEIVER_NOT_PARTICIPANT,
+        FAST_RECEIVER_OUT_OF_SERVICE,
+        FAST_PARTICIPANTS_UNKNOWN,
+        FAST_SENDER_IDENTITY_MISSING,
+        EFT_LARGE_AMOUNT_DESCRIPTION_REQUIRED,
+    )
 
 
 class BankTransferInitiatedVia:
@@ -297,12 +360,28 @@ BANK_TRANSFER_ROUTES = freeze_routes(
             "idempotencyKey": False,
             "query": ["connectionId"],
         },
+        "previewTransfer": {
+            "method": "POST",
+            "path": f"{_TRANSFER_BASE}/transfers/preview",
+            "idempotencyKey": False,
+            "required": ["accountId", "amountMinor"],
+            "optional": ["receiverIban", "recipientId", "receiverAccountId", "currency"],
+        },
         "createTransfer": {
             "method": "POST",
             "path": f"{_TRANSFER_BASE}/transfers",
             "idempotencyKey": True,
-            "required": ["accountId", "receiverIban", "receiverName", "amountMinor"],
-            "optional": ["currency", "paymentPurpose", "description"],
+            "required": ["accountId", "amountMinor"],
+            "optional": [
+                "receiverIban",
+                "recipientId",
+                "receiverAccountId",
+                "receiverName",
+                "currency",
+                "paymentPurpose",
+                "description",
+                "saveRecipient",
+            ],
         },
         "listTransfers": {
             "method": "GET",
@@ -346,8 +425,40 @@ BANK_TRANSFER_ROUTES = freeze_routes(
             "path": f"{_TRANSFER_BASE}/fx/orders/:orderId",
             "idempotencyKey": False,
         },
+        "listTransferRecipients": {
+            "method": "GET",
+            "path": f"{_TRANSFER_BASE}/transfer-recipients",
+            "idempotencyKey": False,
+            "query": ["limit", "cursor", "q"],
+        },
+        "createTransferRecipient": {
+            "method": "POST",
+            "path": f"{_TRANSFER_BASE}/transfer-recipients",
+            "idempotencyKey": False,
+            "required": ["iban", "name"],
+            "optional": ["nickname"],
+        },
+        "updateTransferRecipient": {
+            "method": "PATCH",
+            "path": f"{_TRANSFER_BASE}/transfer-recipients/:recipientId",
+            "idempotencyKey": False,
+            "required": [],
+            "optional": ["name", "nickname"],
+        },
+        "deleteTransferRecipient": {
+            "method": "DELETE",
+            "path": f"{_TRANSFER_BASE}/transfer-recipients/:recipientId",
+            "idempotencyKey": False,
+        },
     }
 )
+
+#: The receiver of a transfer or a preview: exactly one of these fields.
+BANK_TRANSFER_RECEIVER_FIELDS = ("receiverIban", "recipientId", "receiverAccountId")
+#: Longest saved recipient ``nickname``.
+BANK_TRANSFER_RECIPIENT_NICKNAME_MAX = 64
+#: Longest ``q`` of ``transfer_recipients.list()``.
+BANK_TRANSFER_RECIPIENT_SEARCH_MAX = 64
 
 #: ``Idempotency-Key`` of ``transfers.create`` / ``fx.create_order``: 8–200 printable ASCII characters.
 BANK_TRANSFER_IDEMPOTENCY_KEY_PATTERN = r"^[\x21-\x7E]{8,200}$"
@@ -360,3 +471,96 @@ BANK_TRANSFER_RECEIVER_NAME_MAX = 140
 BANK_TRANSFER_IBAN_MAX = 42
 #: ``paymentPurpose``: a code from ``transfers.list_purposes()``.
 BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN = r"^[A-Za-z0-9_]{1,64}$"
+
+
+class BankPosTransactionType:
+    """Type of a POS transaction in the bank's records; the amount is positive, the direction comes from the type."""
+
+    SALE = "SALE"
+    INSTALLMENT_SALE = "INSTALLMENT_SALE"
+    REFUND = "REFUND"
+    VOID = "VOID"
+    PREAUTH_CLOSE = "PREAUTH_CLOSE"
+    BONUS_SALE = "BONUS_SALE"
+    OTHER = "OTHER"
+    ALL = (SALE, INSTALLMENT_SALE, REFUND, VOID, PREAUTH_CLOSE, BONUS_SALE, OTHER)
+
+
+class BankPosChannel:
+    """``CARD_PRESENT``, ``ECOMMERCE``, ``MOTO`` (mail/telephone order) or ``UNKNOWN``."""
+
+    CARD_PRESENT = "CARD_PRESENT"
+    ECOMMERCE = "ECOMMERCE"
+    MOTO = "MOTO"
+    UNKNOWN = "UNKNOWN"
+    ALL = (CARD_PRESENT, ECOMMERCE, MOTO, UNKNOWN)
+
+
+class BankPosTransactionSource:
+    """``DAILY``: intraday (provisional). ``END_OF_DAY``: the bank's final record. ``FORWARD``: forward value date list."""
+
+    DAILY = "DAILY"
+    END_OF_DAY = "END_OF_DAY"
+    FORWARD = "FORWARD"
+    ALL = (DAILY, END_OF_DAY, FORWARD)
+
+
+class BankPosRecordStatus:
+    """POS account and terminal status. ``MISSING``: not in the bank's latest list; the record is kept."""
+
+    ACTIVE = "ACTIVE"
+    MISSING = "MISSING"
+    ALL = (ACTIVE, MISSING)
+
+
+class BankPosDayStatus:
+    """End-of-day read status of one POS account day."""
+
+    PENDING = "PENDING"
+    COMPLETE = "COMPLETE"
+    FAILED = "FAILED"
+    ALL = (PENDING, COMPLETE, FAILED)
+
+
+class BankPosEvents:
+    """POS account webhook event types (``bank_pos.*``), verified with
+    :class:`~lunixi.webhook.verifier.WebhookVerifier`; read the payload with
+    :class:`~lunixi.bank_connect.events.BankPosDayClosed`."""
+
+    #: A POS account's day closed: the bank's end of day was read for the first
+    #: time. Once per account and day, usually after 01:30 the next day.
+    DAY_CLOSED = "bank_pos.day_closed"
+    #: Subscription pattern covering every POS account event.
+    ALL_EVENTS = "bank_pos.*"
+    ALL = (DAY_CLOSED,)
+
+
+BANK_POS_EVENT_PATTERN = BankPosEvents.ALL_EVENTS
+BANK_POS_EVENT_TYPES = BankPosEvents.ALL
+
+#: Card brands the POS transaction filter takes (the gateway accepts 1–16 letters).
+BANK_POS_CARD_BRAND_PATTERN = r"^[A-Za-z]{1,16}$"
+
+#: Query fields each POS account list accepts (the gateway rejects any other with 400).
+BANK_POS_FILTERS = MappingProxyType(
+    {
+        "listPosAccounts": ("limit", "cursor", "connectionId"),
+        "listPosTerminals": ("limit", "cursor"),
+        "listPosTransactions": (
+            "limit",
+            "cursor",
+            "terminalId",
+            "from",
+            "to",
+            "type",
+            "cardBrand",
+            "minAmountMinor",
+            "maxAmountMinor",
+            "provisional",
+        ),
+        "listPosStatement": ("limit", "cursor", "terminalId", "from", "to"),
+    }
+)
+
+#: Widest ``from`` … ``to`` window of one POS transaction request, in days.
+BANK_POS_TRANSACTION_RANGE_MAX_DAYS = 92

@@ -7,6 +7,8 @@
         received = BankAccountTransactionReceived.from_event(event)
     elif event.type in BankTransferEvents.ALL:
         transfer = BankTransferWebhookData.from_event(event)
+    elif event.type == BankPosEvents.DAY_CLOSED:
+        day = BankPosDayClosed.from_event(event)
 
 Values the bank did not send are ``None``; amounts are minor-unit strings.
 Deduplicate on the event id: it is the same on every redelivery.
@@ -17,10 +19,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
-from .._events import event_data, text_field
-from .values import BankConnectEvents, BankTransferEvents
+from .._events import event_data, int_field, text_field
+from .values import BankConnectEvents, BankPosEvents, BankTransferEvents
 
-__all__ = ["BankAccountTransactionReceived", "BankTransferWebhookData"]
+__all__ = ["BankAccountTransactionReceived", "BankTransferWebhookData", "BankPosDayClosed"]
 
 
 @dataclass(frozen=True)
@@ -118,5 +120,50 @@ class BankTransferWebhookData:
             completed_at=text_field(data, "completedAt"),
             failed_at=text_field(data, "failedAt"),
             returned_at=text_field(data, "returnedAt"),
+            raw=data,
+        )
+
+
+@dataclass(frozen=True)
+class BankPosDayClosed:
+    """``bank_pos.day_closed``: a POS account's day closed (the bank's end of day was read).
+
+    Once per POS account and day, usually after 01:30 the next day.
+    ``business_date`` is ``YYYY-MM-DD`` (Turkey time); ``pos_account_id`` is
+    the payload's ``acquiringAccountId``.
+    """
+
+    pos_account_id: Optional[str]
+    connection_id: Optional[str]
+    bank_eft_code: Optional[str]
+    bank_name: Optional[str]
+    merchant_number: Optional[str]
+    business_date: Optional[str]
+    sale_count: Optional[int]
+    sale_amount_minor: Optional[str]
+    refund_count: Optional[int]
+    refund_amount_minor: Optional[str]
+    net_amount_minor: Optional[str]
+    commission_amount_minor: Optional[str]
+    currency: Optional[str]
+    raw: Mapping[str, Any] = field(repr=False)
+
+    @classmethod
+    def from_event(cls, event: Any) -> "BankPosDayClosed":
+        data = event_data(event, BankPosEvents.ALL, "BankPosDayClosed.from_event")
+        return cls(
+            pos_account_id=text_field(data, "acquiringAccountId"),
+            connection_id=text_field(data, "connectionId"),
+            bank_eft_code=text_field(data, "bankEftCode"),
+            bank_name=text_field(data, "bankName"),
+            merchant_number=text_field(data, "merchantNumber"),
+            business_date=text_field(data, "businessDate"),
+            sale_count=int_field(data, "saleCount"),
+            sale_amount_minor=text_field(data, "saleAmountMinor"),
+            refund_count=int_field(data, "refundCount"),
+            refund_amount_minor=text_field(data, "refundAmountMinor"),
+            net_amount_minor=text_field(data, "netAmountMinor"),
+            commission_amount_minor=text_field(data, "commissionAmountMinor"),
+            currency=text_field(data, "currency"),
             raw=data,
         )

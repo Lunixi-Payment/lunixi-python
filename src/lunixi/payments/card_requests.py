@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from ..errors import ConfigurationError
 from ..validation import amount_minor, currency_code
 from .enabled_installments import validate_enabled_installments
+from .routing_pin_values import assert_routing_pin_field, require_routing_pin
 
 __all__ = [
     "InstallmentOptionsRequest",
@@ -88,6 +89,10 @@ class InstallmentOptionsRequest:
     installment: Optional[int] = None
     card_brand: Optional[str] = None
     enabled_installments: Optional[list[int]] = None
+    #: The same ``routing`` you will charge with (a :class:`RoutingPin` or a
+    #: mapping): the table is computed for the pinned target and the quote
+    #: token is bound to the pin (another pin: 422 ``installment.quote.pin_mismatch``).
+    routing: Optional[Any] = None
 
     def to_dict(self) -> Dict[str, Any]:
         body: Dict[str, Any] = {
@@ -102,6 +107,8 @@ class InstallmentOptionsRequest:
             body["cardBrand"] = _text(self.card_brand, "card_brand", 64)
         if self.enabled_installments is not None:
             body["enabledInstallments"] = validate_enabled_installments(self.enabled_installments)
+        if self.routing is not None:
+            body["routing"] = require_routing_pin(self.routing)
         return body
 
 
@@ -130,6 +137,7 @@ def installment_options_body(request: Any) -> Dict[str, Any]:
         body["enabledInstallments"] = validate_enabled_installments(
             body["enabledInstallments"], "enabledInstallments"
         )
+    assert_routing_pin_field(body)
     return body
 
 

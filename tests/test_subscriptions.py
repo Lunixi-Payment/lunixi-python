@@ -66,7 +66,7 @@ def test_values_and_helpers():
     assert SubscriptionEvents.TRIAL_WILL_END == "subscription.trial_will_end"
     assert SubscriptionEvents.INVOICE_PAYMENT_FAILED == "invoice.payment_failed"
     assert SubscriptionEvents.CARD_EXPIRING_SOON == "card.expiring_soon"
-    assert len(SubscriptionEvents.ALL) == 23
+    assert len(SubscriptionEvents.ALL) == 24
     assert is_subscription_active({"status": "PAST_DUE"}) is True
     assert is_subscription_active("PAUSED") is False
     assert is_subscription_terminal("CANCELED") is True

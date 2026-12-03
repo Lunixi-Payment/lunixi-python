@@ -45,6 +45,7 @@ from .._routes import (
 from ..api_client import ApiClient
 from ..errors import ConfigurationError
 from ..http.envelope import Page
+from ..payments.routing_pin_values import require_routing_pin
 from ..validation import currency_code
 from .values import (
     SUBSCRIPTION_BILLING_RULE_FIELDS,
@@ -127,11 +128,17 @@ class SubscriptionsClient:
         """``customerId``, ``planId``, optional ``paymentCardId``, ``paymentMethodId``,
         ``collectionMethod``, ``priceUpdatePolicy``, ``entitlementPolicy``,
         ``billingTimezone``, ``startsAt``, ``chargeOnCreate``,
-        ``billingCycleAnchorOverride``, ``skipTrial``, ``metadata``.
+        ``billingCycleAnchorOverride``, ``skipTrial``, ``metadata``, ``routing``.
 
         The ``Idempotency-Key`` is required (``idempotency_key=`` or the
         request's ``idempotencyKey``; both given, they must agree); it is also
         sent in the body.
+
+        ``routing`` (a :class:`~lunixi.payments.RoutingPin` or a mapping) is
+        stored on the subscription and sent with every period charge and
+        retry. These charges run without the buyer, so there is no 3D Secure
+        step: a ``STRICT`` target that cannot charge without it answers 422
+        ``payment.routing.pin_not_eligible`` and the charge is not retried daily.
         """
         body = wire_fields(merge_request(request, fields), "create request")
         key = idempotency_key_of("create", body, idempotency_key)
@@ -145,6 +152,8 @@ class SubscriptionsClient:
             _boolean_field(body, field)
         if body.get("metadata") is not None:
             plain_mapping(body["metadata"], "metadata")
+        if body.get("routing") is not None:
+            body["routing"] = require_routing_pin(body["routing"])
         return data_of(_call(self._api, "create", body=body, idempotency_key=key))
 
     def get(self, subscription_id: str) -> Any:
@@ -203,6 +212,32 @@ class SubscriptionsClient:
         params = {"subscriptionId": subscription_id}
         return data_of(
             _call(self._api, "changePlan", params=params, body=body, idempotency_key=key)
+        )
+
+    def update_routing(
+        self, subscription_id: str, routing: Any, *, reason: Optional[str] = None
+    ) -> Any:
+        """Changes the routing pin of the subscription's charges (``POST …/subscriptions/{id}/routing``).
+
+        ``routing`` is a :class:`~lunixi.payments.RoutingPin` or a mapping, or
+        ``None`` to remove the pin (normal routing); ``reason`` (at most 500
+        characters) goes to the audit trail. The block mark is cleared and an
+        open invoice held by the old pin is charged again in the next retry
+        round. Returns the subscription (read its pin with
+        :meth:`~lunixi.subscriptions.SubscriptionRouting.from_subscription`).
+        """
+        body: Dict[str, Any] = {
+            "routing": None if routing is None else require_routing_pin(routing)
+        }
+        if reason is not None and reason != "":
+            if not isinstance(reason, str):
+                raise ConfigurationError("reason must be a string.")
+            if len(reason) > 500:
+                raise ConfigurationError("reason must be at most 500 characters.")
+            body["reason"] = reason
+        params = {"subscriptionId": subscription_id}
+        return data_of(
+            _call(self._api, "updateRouting", params=params, body=body, null_fields=("routing",))
         )
 
     def audit_logs(self, subscription_id: str, **filters: Any) -> SubscriptionPage:

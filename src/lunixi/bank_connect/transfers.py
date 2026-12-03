@@ -1,4 +1,7 @@
-"""Outgoing bank transfers and currency exchange — ``bank_connect().transfers`` and ``bank_connect().fx``.
+"""Outgoing bank transfers, saved recipients and currency exchange.
+
+``bank_connect().transfers``, ``bank_connect().transfer_recipients`` and
+``bank_connect().fx``.
 
 Available on a connection whose ``capabilities`` include ``OUTGOING_TRANSFER``
 (transfers) or ``FX_EXCHANGE`` (exchange). Every route, reads included, is
@@ -9,8 +12,14 @@ allowlist and the request must come from a listed IP (403
 With an API key there is no e-mail code: the key's scope, the signature and
 the source IP approve the transfer, so a created transfer is ``SUBMITTED`` and
 queued for the bank. Follow it with ``get()`` or the ``bank_transfer.*``
-webhooks. The bank chooses the rail; Lunixi does not check the balance — the
-bank decides.
+webhooks. The rail (own account, same bank, FAST or EFT) is set when the
+transfer is created; ``preview()`` shows it beforehand. Lunixi does not check
+the balance — the bank decides.
+
+The receiver of a transfer is exactly one of ``receiverIban`` (typed IBAN),
+``recipientId`` (a saved recipient, see ``transfer_recipients``) or
+``receiverAccountId`` (your own account on the same connection: internal
+transfer).
 
 Every call is checked against
 :data:`~lunixi.bank_connect.values.BANK_TRANSFER_ROUTES` before it is sent.
@@ -47,14 +56,22 @@ from .values import (
     BANK_TRANSFER_IBAN_MAX,
     BANK_TRANSFER_IDEMPOTENCY_KEY_PATTERN,
     BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN,
+    BANK_TRANSFER_RECEIVER_FIELDS,
     BANK_TRANSFER_RECEIVER_NAME_MAX,
     BANK_TRANSFER_RECEIVER_NAME_MIN,
+    BANK_TRANSFER_RECIPIENT_NICKNAME_MAX,
+    BANK_TRANSFER_RECIPIENT_SEARCH_MAX,
     BANK_TRANSFER_ROUTES,
     BankFxOrderStatus,
     BankTransferStatus,
 )
 
-__all__ = ["BankTransferClient", "BankFxClient", "transfer_idempotency_key"]
+__all__ = [
+    "BankTransferClient",
+    "BankTransferRecipientClient",
+    "BankFxClient",
+    "transfer_idempotency_key",
+]
 
 _KEY = re.compile(BANK_TRANSFER_IDEMPOTENCY_KEY_PATTERN)
 _PURPOSE = re.compile(BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN)
@@ -76,6 +93,23 @@ class BankTransferClient:
         query = {"connectionId": text(connection_id, "connection_id")}
         return data_of(_invoke(self._api, "listTransferPurposes", {"query": query}))
 
+    def preview(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
+        """Route preview: ``{rail, arrival, receiverBank, receiverIbanMasked, ownAccount, fastStatus, notes}``.
+
+        Stores nothing and sends nothing to the bank. Fields: ``accountId``,
+        ``amountMinor``, exactly one receiver field (``receiverIban`` |
+        ``recipientId`` | ``receiverAccountId``), optional ``currency``.
+        ``rail`` ``UNKNOWN``: the bank offers no preview; the transfer can
+        still be sent. Creating the transfer applies the same rule
+        (``transfer.plannedRail``). ``notes`` are
+        :class:`~lunixi.bank_connect.values.BankTransferPreviewNote` codes.
+        """
+        body = _check_body("previewTransfer", merge_request(request, fields))
+        _check_receiver("previewTransfer", body)
+        if "currency" in body:
+            body["currency"] = currency_text(body["currency"], "currency")
+        return data_of(_invoke(self._api, "previewTransfer", None, body))
+
     def create(
         self,
         request: Optional[Mapping[str, Any]] = None,
@@ -85,11 +119,18 @@ class BankTransferClient:
     ) -> Any:
         """Creates an outgoing transfer (HTTP 201): ``{transfer, stepUp, replayed}``.
 
-        Fields: ``accountId`` (source account), ``receiverIban`` (TR IBAN),
-        ``receiverName`` (2–140 characters), ``amountMinor`` (positive
-        canonical minor-unit string: ``"150075"`` = 1,500.75 TRY), optional
-        ``currency`` (TRY), ``paymentPurpose`` and ``description`` (at most
-        140 characters).
+        Fields: ``accountId`` (source account), exactly one receiver field —
+        ``receiverIban`` (TR IBAN), ``recipientId`` (saved recipient) or
+        ``receiverAccountId`` (your own account, internal transfer) —,
+        ``receiverName`` (2–140 characters; required with ``receiverIban``,
+        otherwise the saved / account name is used when left out),
+        ``amountMinor`` (positive canonical minor-unit string: ``"150075"`` =
+        1,500.75 TRY), optional ``currency`` (TRY), ``paymentPurpose``,
+        ``description`` (at most 140 characters) and ``saveRecipient``
+        (``{"nickname"?}``: add or update the receiver in your saved
+        recipients once the bank accepts the transfer; ignored with
+        ``receiverAccountId``). The transfer carries ``plannedRail``,
+        ``railFallbackFrom``, ``recipientId`` and ``receiverAccountId``.
 
         ``idempotency_key`` (8–200 printable ASCII) is generated (UUID v4) when
         left out; a network error or a 5xx is retried with the same key. Keep
@@ -121,6 +162,75 @@ class BankTransferClient:
     def get(self, transfer_id: str) -> Any:
         """One transfer. 404 ``bank_connect.transfer.not_found`` for an unknown id."""
         return data_of(_invoke(self._api, "getTransfer", {"transferId": transfer_id}))
+
+
+class BankTransferRecipientClient:
+    """Saved recipients (``/api/v1/bank-connect/transfer-recipients``).
+
+    Same scope and IP allowlist rule as transfers. The full IBAN is never
+    returned (only ``ibanMasked``); send money to a saved recipient with
+    ``transfers.create(recipient_id=..., ...)``. One recipient per IBAN and
+    environment: creating an existing IBAN is 409
+    ``bank_connect.transfer.recipient_exists`` (``details.recipientId``).
+    """
+
+    def __init__(self, api: ApiClient) -> None:
+        self._api = api
+
+    def list(self, **filters: Any) -> Page:
+        """Saved recipients, newest first.
+
+        Filters: ``q`` (1–64 characters; name, nickname or bank name),
+        ``limit`` 1–100, ``cursor``.
+        """
+        query = _transfer_query(filters, "listTransferRecipients")
+        return items_page(_invoke(self._api, "listTransferRecipients", {"query": query}))
+
+    def iterate(self, **filters: Any) -> Iterator[Any]:
+        return paginate(lambda page: self.list(**page), filters)
+
+    def create(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
+        """Adds a recipient (HTTP 201).
+
+        Fields: ``iban`` (TR IBAN), ``name`` (2–140 characters), optional
+        ``nickname`` (at most 64 characters).
+        """
+        body = _check_body("createTransferRecipient", merge_request(request, fields))
+        body["name"] = _check_name("name", body["name"])
+        if "nickname" in body:
+            body["nickname"] = _check_nickname(body["nickname"])
+        return data_of(_invoke(self._api, "createTransferRecipient", None, body))
+
+    def update(
+        self, recipient_id: str, changes: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Changes ``name`` and/or ``nickname``; the IBAN cannot change.
+
+        ``nickname=""`` removes the nickname (sent as is).
+        """
+        given = wire_fields(merge_request(changes, fields), "updateTransferRecipient changes")
+        unknown = [key for key in given if key not in ("name", "nickname")]
+        if unknown:
+            raise ConfigurationError(
+                f"updateTransferRecipient does not accept {', '.join(unknown)}."
+            )
+        body: Dict[str, Any] = {}
+        if given.get("name") is not None:
+            body["name"] = _check_name("name", given["name"])
+        if given.get("nickname") is not None:
+            body["nickname"] = _check_nickname(given["nickname"])
+        if not body:
+            raise ConfigurationError("updateTransferRecipient needs name or nickname.")
+        params = {"recipientId": recipient_id}
+        return data_of(_invoke(self._api, "updateTransferRecipient", params, body))
+
+    def delete(self, recipient_id: str) -> Any:
+        """Removes a recipient: ``{deleted: True}``.
+
+        Past transfers are not affected and the IBAN can be added again.
+        """
+        params = {"recipientId": recipient_id}
+        return data_of(_invoke(self._api, "deleteTransferRecipient", params))
 
 
 class BankFxClient:
@@ -250,17 +360,62 @@ def _check_body(route_name: str, request: Mapping[str, Any]) -> Dict[str, Any]:
     return body
 
 
-def _check_transfer_body(body: Dict[str, Any]) -> None:
-    if len(body["receiverIban"]) > BANK_TRANSFER_IBAN_MAX:
+def _check_receiver(route_name: str, body: Dict[str, Any]) -> str:
+    """Exactly one of ``receiverIban`` / ``recipientId`` / ``receiverAccountId``.
+
+    The gateway answers 400 ``receiver.exactly_one_required`` otherwise.
+    """
+    given = [key for key in BANK_TRANSFER_RECEIVER_FIELDS if key in body]
+    if len(given) != 1:
+        raise ConfigurationError(
+            f"{route_name} takes exactly one of {', '.join(BANK_TRANSFER_RECEIVER_FIELDS)}."
+        )
+    receiver = given[0]
+    body[receiver] = text(body[receiver], f"'{receiver}'")
+    if receiver == "receiverIban" and len(body[receiver]) > BANK_TRANSFER_IBAN_MAX:
         raise ConfigurationError(
             f"'receiverIban' must be at most {BANK_TRANSFER_IBAN_MAX} characters."
         )
-    name_length = len(body["receiverName"])
-    if not BANK_TRANSFER_RECEIVER_NAME_MIN <= name_length <= BANK_TRANSFER_RECEIVER_NAME_MAX:
+    return receiver
+
+
+def _check_name(field: str, value: Any) -> str:
+    name = text(value, f"'{field}'")
+    if not BANK_TRANSFER_RECEIVER_NAME_MIN <= len(name) <= BANK_TRANSFER_RECEIVER_NAME_MAX:
         raise ConfigurationError(
-            f"'receiverName' must be {BANK_TRANSFER_RECEIVER_NAME_MIN}-"
+            f"'{field}' must be {BANK_TRANSFER_RECEIVER_NAME_MIN}-"
             f"{BANK_TRANSFER_RECEIVER_NAME_MAX} characters."
         )
+    return name
+
+
+def _check_nickname(value: Any) -> str:
+    if not isinstance(value, str) or len(value.strip()) > BANK_TRANSFER_RECIPIENT_NICKNAME_MAX:
+        raise ConfigurationError(
+            f"'nickname' must be a string of at most {BANK_TRANSFER_RECIPIENT_NICKNAME_MAX} "
+            "characters."
+        )
+    return value.strip()
+
+
+def _check_save_recipient(value: Any) -> Dict[str, Any]:
+    """``saveRecipient``: a mapping with an optional ``nickname``."""
+    if not isinstance(value, Mapping) or any(key != "nickname" for key in value):
+        raise ConfigurationError("'saveRecipient' must be a mapping with an optional nickname.")
+    nickname = value.get("nickname")
+    if nickname is None or nickname == "":
+        return {}
+    return {"nickname": _check_nickname(nickname)}
+
+
+def _check_transfer_body(body: Dict[str, Any]) -> None:
+    receiver = _check_receiver("createTransfer", body)
+    if receiver == "receiverIban" and "receiverName" not in body:
+        raise ConfigurationError("createTransfer requires receiverName with receiverIban.")
+    if "receiverName" in body:
+        body["receiverName"] = _check_name("receiverName", body["receiverName"])
+    if "saveRecipient" in body:
+        body["saveRecipient"] = _check_save_recipient(body["saveRecipient"])
     if "currency" in body:
         body["currency"] = currency_text(body["currency"], "currency")
     purpose = body.get("paymentPurpose")
@@ -281,7 +436,7 @@ def _check_description(value: Any) -> None:
 
 
 def _transfer_query(filters: Mapping[str, Any], route_name: str) -> Dict[str, Any]:
-    """List filters of ``listTransfers`` / ``listFxOrders``, checked against the route's query fields."""
+    """Query filters of a transfer, exchange order or recipient list, checked against the route."""
     allowed = BANK_TRANSFER_ROUTES[route_name]["query"]
     given = wire_fields(filters, "Filters")
     unknown = [key for key in given if key not in allowed]
@@ -312,6 +467,16 @@ def _transfer_query(filters: Mapping[str, Any], route_name: str) -> Dict[str, An
             query[key] = ",".join(str(entry) for entry in values)
         elif key == "accountId":
             query[key] = text(value, "accountId")
+        elif key == "q":
+            if (
+                not isinstance(value, str)
+                or value.strip() == ""
+                or len(value.strip()) > BANK_TRANSFER_RECIPIENT_SEARCH_MAX
+            ):
+                raise ConfigurationError(
+                    f"'q' must be 1-{BANK_TRANSFER_RECIPIENT_SEARCH_MAX} characters."
+                )
+            query[key] = value.strip()
         else:
             query[key] = iso_time(value, key)
     return query

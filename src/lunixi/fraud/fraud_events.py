@@ -48,6 +48,11 @@ class FraudEvents:
     #: the console. A report you request manually does not send this event.
     REPORT_READY = "fraud.report.ready"
 
+    #: A UK APP claim obligation (receiving-firm notice, reimbursement, hard
+    #: close) is due soon or overdue. ``kind`` is one of
+    #: :data:`~lunixi.fraud.uk_claim_values.UK_CLAIM_DEADLINE_KINDS`.
+    UK_CLAIM_DEADLINE = "fraud.uk_claim.deadline"
+
 
 #: Every fraud webhook event type, in catalogue order.
 FRAUD_EVENT_TYPES: Tuple[str, ...] = (
@@ -58,4 +63,5 @@ FRAUD_EVENT_TYPES: Tuple[str, ...] = (
     FraudEvents.SERVICE_DEGRADED,
     FraudEvents.SERVICE_RECOVERED,
     FraudEvents.REPORT_READY,
+    FraudEvents.UK_CLAIM_DEADLINE,
 )

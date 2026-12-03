@@ -1,4 +1,4 @@
-"""Bank accounts: signed reads, filter rules, transfers and FX (keys, retries) and webhook readers."""
+"""Bank accounts: signed reads, filter rules, transfers, recipients and FX, POS accounts and webhook readers."""
 
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ import pytest
 from lunixi.bank_connect import (
     BankAccountTransactionReceived,
     BankConnectEvents,
+    BankPosDayClosed,
+    BankPosEvents,
+    BankPosTransactionType,
     BankTransactionDirection,
     BankTransferEvents,
     BankTransferStatus,
@@ -29,6 +32,8 @@ from .support.wire import assert_signed, body_of, path_of, query_of
 ACCOUNT = "4d3c2b1a-0f9e-4d8c-b7a6-112233445566"
 OTHER_ACCOUNT = "9a8b7c6d-5e4f-4a3b-8c2d-665544332211"
 CONNECTION = "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b"
+POS_ACCOUNT = "7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2910"
+RECIPIENT = "2b3c4d5e-6f70-4a81-92a3-b4c5d6e7f809"
 UUID_V4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 KEY = "payout-2026-0001"
 TRANSFER = {
@@ -263,6 +268,302 @@ def test_transfer_list_and_purposes(client_factory):
         client.bank_connect().transfers.list(status="DONE")
 
 
+def test_transfer_preview_sends_one_receiver_without_a_key(client_factory, test_key_pair):
+    answer = {
+        "rail": "FAST",
+        "arrival": "INSTANT",
+        "receiverBank": {"eftCode": "0062", "name": "Test Bank"},
+        "receiverIbanMasked": "TR33 **** 1326",
+        "ownAccount": False,
+        "fastStatus": "ACTIVE",
+        "notes": [],
+    }
+    transport, client = client_factory(json_response(envelope(answer)))
+    result = client.bank_connect().transfers.preview(
+        account_id=ACCOUNT, recipient_id=RECIPIENT, amount_minor="150075", currency="try"
+    )
+    request = transport.last
+    assert (request.method, path_of(request)) == ("POST", "/api/v1/bank-connect/transfers/preview")
+    assert body_of(request) == {
+        "accountId": ACCOUNT,
+        "recipientId": RECIPIENT,
+        "amountMinor": "150075",
+        "currency": "TRY",
+    }
+    assert request.header("Idempotency-Key") is None
+    assert_signed(request, test_key_pair[1])
+    assert (result["rail"], result["arrival"], result["fastStatus"]) == (
+        "FAST",
+        "INSTANT",
+        "ACTIVE",
+    )
+
+
+@pytest.mark.parametrize(
+    "fields, message",
+    [
+        ({}, "exactly one of receiverIban, recipientId, receiverAccountId"),
+        ({"receiverIban": TRANSFER["receiverIban"], "recipientId": RECIPIENT}, "exactly one"),
+        ({"receiverAccountId": "   "}, "receiverAccountId"),
+        ({"receiverIban": "TR" + "0" * 41}, "receiverIban"),
+        ({"recipientId": RECIPIENT, "receiverName": "Test Receiver"}, "does not accept"),
+    ],
+)
+def test_transfer_preview_is_refused_before_sending(client_factory, fields, message):
+    transport, client = client_factory()
+    with pytest.raises(ConfigurationError, match=message):
+        client.bank_connect().transfers.preview(
+            {"accountId": ACCOUNT, "amountMinor": "100", **fields}
+        )
+    assert transport.requests == []
+
+
+def test_transfer_create_to_a_saved_recipient_or_own_account(client_factory):
+    transport, client = client_factory(
+        created({"transfer": {"id": "tr-1", "plannedRail": "FAST", "recipientId": RECIPIENT}}),
+        created({"transfer": {"id": "tr-2", "plannedRail": "INTERNAL"}}),
+    )
+    bank = client.bank_connect()
+    result = bank.transfers.create(
+        account_id=ACCOUNT, recipient_id=RECIPIENT, amount_minor="5000", idempotency_key=KEY
+    )
+    assert body_of(transport.last) == {
+        "accountId": ACCOUNT,
+        "recipientId": RECIPIENT,
+        "amountMinor": "5000",
+    }
+    assert result["transfer"]["plannedRail"] == "FAST"
+    bank.transfers.create(
+        account_id=ACCOUNT,
+        receiver_account_id=OTHER_ACCOUNT,
+        amount_minor="5000",
+        save_recipient={"nickname": "ignored"},
+    )
+    assert body_of(transport.last) == {
+        "accountId": ACCOUNT,
+        "receiverAccountId": OTHER_ACCOUNT,
+        "amountMinor": "5000",
+        "saveRecipient": {"nickname": "ignored"},
+    }
+
+
+def test_transfer_create_saves_the_typed_receiver(client_factory):
+    transport, client = client_factory(created({"transfer": {"id": "tr-1"}}), created({}))
+    client.bank_connect().transfers.create(
+        TRANSFER, save_recipient={"nickname": "  Supplier  "}, idempotency_key=KEY
+    )
+    assert body_of(transport.last)["saveRecipient"] == {"nickname": "Supplier"}
+    client.bank_connect().transfers.create(TRANSFER, save_recipient={}, idempotency_key=KEY)
+    assert body_of(transport.last)["saveRecipient"] == {}
+
+
+@pytest.mark.parametrize(
+    "request_body, message",
+    [
+        ({k: v for k, v in TRANSFER.items() if k != "receiverName"}, "requires receiverName"),
+        ({**TRANSFER, "recipientId": RECIPIENT}, "exactly one"),
+        ({**TRANSFER, "saveRecipient": {"alias": "x"}}, "saveRecipient"),
+        ({**TRANSFER, "saveRecipient": "yes"}, "saveRecipient"),
+        ({**TRANSFER, "saveRecipient": {"nickname": "n" * 65}}, "nickname"),
+    ],
+)
+def test_transfer_receiver_rules_are_checked_before_sending(client_factory, request_body, message):
+    transport, client = client_factory()
+    with pytest.raises(ConfigurationError, match=message):
+        client.bank_connect().transfers.create(request_body, idempotency_key=KEY)
+    assert transport.requests == []
+
+
+# ── saved recipients ─────────────────────────────────────────────────────────
+
+
+def test_recipient_list_create_update_delete(client_factory, test_key_pair):
+    recipient = {"id": RECIPIENT, "ibanMasked": "TR33 **** 1326", "name": "Test Receiver"}
+    transport, client = client_factory(
+        page([recipient], hasMore=True, nextCursor="c2"),
+        created(recipient),
+        json_response(envelope({**recipient, "nickname": None})),
+        json_response(envelope({"deleted": True})),
+    )
+    recipients = client.bank_connect().transfer_recipients
+    listed = recipients.list(q="  Test ", limit=10)
+    request = transport.last
+    assert (request.method, path_of(request)) == ("GET", "/api/v1/bank-connect/transfer-recipients")
+    assert query_of(request) == {"limit": ["10"], "q": ["Test"]}
+    assert_signed(request, test_key_pair[1])
+    assert listed.items == [recipient] and listed.next_cursor == "c2"
+
+    recipients.create(iban=TRANSFER["receiverIban"], name=" Test Receiver ", nickname="Supplier")
+    request = transport.last
+    assert (request.method, path_of(request)) == (
+        "POST",
+        "/api/v1/bank-connect/transfer-recipients",
+    )
+    assert body_of(request) == {
+        "iban": TRANSFER["receiverIban"],
+        "name": "Test Receiver",
+        "nickname": "Supplier",
+    }
+    assert request.header("Idempotency-Key") is None
+
+    recipients.update(RECIPIENT, nickname="")
+    request = transport.last
+    assert (request.method, path_of(request)) == (
+        "PATCH",
+        f"/api/v1/bank-connect/transfer-recipients/{RECIPIENT}",
+    )
+    assert body_of(request) == {"nickname": ""}
+
+    assert recipients.delete(RECIPIENT) == {"deleted": True}
+    request = transport.last
+    assert (request.method, path_of(request)) == (
+        "DELETE",
+        f"/api/v1/bank-connect/transfer-recipients/{RECIPIENT}",
+    )
+    assert request.body is None
+
+
+@pytest.mark.parametrize(
+    "call, message",
+    [
+        (lambda r: r.list(q="q" * 65), "'q' must be 1-64"),
+        (lambda r: r.list(status="ACTIVE"), "Unknown filter"),
+        (lambda r: r.create(iban=TRANSFER["receiverIban"]), "requires name"),
+        (lambda r: r.create(iban=TRANSFER["receiverIban"], name="X"), "'name' must be 2-140"),
+        (lambda r: r.create(iban="TR1", name="Test", nickname="n" * 65), "nickname"),
+        (lambda r: r.update(RECIPIENT), "needs name or nickname"),
+        (lambda r: r.update(RECIPIENT, iban="TR1"), "does not accept iban"),
+        (lambda r: r.update(" ", name="Test Receiver"), "recipientId is required"),
+        (lambda r: r.delete(""), "recipientId is required"),
+    ],
+)
+def test_recipient_calls_are_refused_before_sending(client_factory, call, message):
+    transport, client = client_factory()
+    with pytest.raises(ConfigurationError, match=message):
+        call(client.bank_connect().transfer_recipients)
+    assert transport.requests == []
+
+
+# ── POS accounts ─────────────────────────────────────────────────────────────
+
+
+def test_pos_transactions_send_checked_filters_signed(client_factory, test_key_pair):
+    transport, client = client_factory(page([{"id": "pt-1"}], hasMore=False))
+    start = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    result = client.bank_connect().pos_accounts.list_transactions(
+        POS_ACCOUNT,
+        terminal_id="T-01",
+        from_=start,
+        to="2026-11-15T00:00:00+03:00",
+        type=[BankPosTransactionType.SALE, BankPosTransactionType.REFUND],
+        card_brand=" VISA ",
+        min_amount_minor="0",
+        max_amount_minor="500000",
+        provisional=False,
+        limit=25,
+    )
+    request = transport.last
+    assert (request.method, path_of(request)) == (
+        "GET",
+        f"/api/v1/bank-connect/pos-accounts/{POS_ACCOUNT}/transactions",
+    )
+    assert query_of(request) == {
+        "limit": ["25"],
+        "terminalId": ["T-01"],
+        "from": ["2026-11-01T00:00:00.000Z"],
+        "to": ["2026-11-15T00:00:00+03:00"],
+        "type": ["SALE,REFUND"],
+        "cardBrand": ["VISA"],
+        "minAmountMinor": ["0"],
+        "maxAmountMinor": ["500000"],
+        "provisional": ["false"],
+    }
+    assert request.body is None
+    assert_signed(request, test_key_pair[1])
+    assert result.items == [{"id": "pt-1"}]
+
+
+@pytest.mark.parametrize(
+    "filters, message",
+    [
+        ({"connection_id": CONNECTION}, "Unknown POS account filter"),
+        ({"type": "PURCHASE"}, "'type' must be one of"),
+        ({"card_brand": "VISA-1"}, "cardBrand"),
+        ({"min_amount_minor": "-1"}, "canonical"),
+        ({"min_amount_minor": "500", "max_amount_minor": "100"}, "greater than"),
+        ({"provisional": "true"}, "provisional"),
+        ({"from_": "2026-11-15T00:00:00Z", "to": "2026-11-01T00:00:00Z"}, "after"),
+        ({"from_": "2026-01-01T00:00:00Z", "to": "2026-06-01T00:00:00Z"}, "92 days"),
+        ({"limit": 101}, "limit"),
+    ],
+)
+def test_pos_transaction_filters_are_refused_before_sending(client_factory, filters, message):
+    transport, client = client_factory()
+    with pytest.raises(ConfigurationError, match=message):
+        client.bank_connect().pos_accounts.list_transactions(POS_ACCOUNT, **filters)
+    assert transport.requests == []
+
+
+def test_pos_accounts_terminals_statement_and_day(client_factory):
+    transport, client = client_factory(
+        page([{"id": POS_ACCOUNT}]),
+        json_response(envelope({"id": POS_ACCOUNT, "environment": "LIVE"})),
+        page([{"terminalId": "T-01"}], hasMore=True, nextCursor="c2"),
+        page([{"terminalId": "T-02"}]),
+        page([{"valueDate": "2026-12-04"}]),
+        json_response(envelope({"businessDate": "2026-12-02", "status": "COMPLETE"})),
+    )
+    pos = client.bank_connect().pos_accounts
+    pos.list_accounts(connection_id=CONNECTION)
+    assert path_of(transport.last) == "/api/v1/bank-connect/pos-accounts"
+    assert query_of(transport.last) == {"connectionId": [CONNECTION]}
+    assert pos.get_account(POS_ACCOUNT)["environment"] == "LIVE"
+    assert path_of(transport.last) == f"/api/v1/bank-connect/pos-accounts/{POS_ACCOUNT}"
+    terminals = [row["terminalId"] for row in pos.iterate_terminals(POS_ACCOUNT, limit=1)]
+    assert terminals == ["T-01", "T-02"]
+    assert path_of(transport.last) == f"/api/v1/bank-connect/pos-accounts/{POS_ACCOUNT}/terminals"
+    assert query_of(transport.last) == {"limit": ["1"], "cursor": ["c2"]}
+    pos.list_statement(POS_ACCOUNT, from_="2026-12-01", to="2026-12-31")
+    assert path_of(transport.last) == f"/api/v1/bank-connect/pos-accounts/{POS_ACCOUNT}/statement"
+    assert query_of(transport.last) == {"from": ["2026-12-01"], "to": ["2026-12-31"]}
+    assert pos.get_day_summary(POS_ACCOUNT, "2026-12-02")["status"] == "COMPLETE"
+    assert (
+        path_of(transport.last)
+        == f"/api/v1/bank-connect/pos-accounts/{POS_ACCOUNT}/days/2026-12-02"
+    )
+
+
+@pytest.mark.parametrize(
+    "call, message",
+    [
+        (lambda p: p.list_statement(POS_ACCOUNT, from_="2026-12-01T00:00:00Z"), "YYYY-MM-DD"),
+        (lambda p: p.get_day_summary(POS_ACCOUNT, "02.12.2026"), "YYYY-MM-DD"),
+        (lambda p: p.get_account(""), "pos_account_id is required"),
+        (lambda p: p.list_terminals(POS_ACCOUNT, terminal_id="T-01"), "Unknown POS"),
+    ],
+)
+def test_pos_calls_are_refused_before_sending(client_factory, call, message):
+    transport, client = client_factory()
+    with pytest.raises(ConfigurationError, match=message):
+        call(client.bank_connect().pos_accounts)
+    assert transport.requests == []
+
+
+def test_pos_request_sync_posts_without_body_or_key(client_factory, test_key_pair):
+    transport, client = client_factory(
+        json_response(envelope({"syncStatus": "SCHEDULED", "coalesced": True}), 202)
+    )
+    result = client.bank_connect().pos_accounts.request_sync(POS_ACCOUNT)
+    request = transport.last
+    assert (request.method, path_of(request)) == (
+        "POST",
+        f"/api/v1/bank-connect/pos-accounts/{POS_ACCOUNT}/sync",
+    )
+    assert request.body is None and request.header("Idempotency-Key") is None
+    assert_signed(request, test_key_pair[1])
+    assert result["coalesced"] is True
+
+
 # ── currency exchange ────────────────────────────────────────────────────────
 
 
@@ -360,3 +661,27 @@ def test_transfer_event_reader_checks_the_type():
         BankTransferWebhookData.from_event(event("payment.bank_transfer.underpaid", data))
     with pytest.raises(ConfigurationError, match="WebhookEvent"):
         BankTransferWebhookData.from_event(data)
+
+
+def test_pos_day_closed_reader():
+    data = {
+        "acquiringAccountId": POS_ACCOUNT,
+        "connectionId": CONNECTION,
+        "bankEftCode": "0134",
+        "bankName": "Test Bank",
+        "merchantNumber": "000123",
+        "businessDate": "2026-12-02",
+        "saleCount": 12,
+        "saleAmountMinor": "150000",
+        "refundCount": 1,
+        "refundAmountMinor": "5000",
+        "netAmountMinor": "145000",
+        "commissionAmountMinor": "2900",
+        "currency": "TRY",
+    }
+    day = BankPosDayClosed.from_event(event(BankPosEvents.DAY_CLOSED, data))
+    assert (day.pos_account_id, day.business_date) == (POS_ACCOUNT, "2026-12-02")
+    assert (day.sale_count, day.refund_count) == (12, 1)
+    assert day.net_amount_minor == "145000"
+    with pytest.raises(ConfigurationError, match="does not read"):
+        BankPosDayClosed.from_event(event(BankTransferEvents.CREATED, data))

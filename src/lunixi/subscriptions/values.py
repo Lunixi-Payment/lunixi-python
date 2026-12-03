@@ -32,6 +32,9 @@ __all__ = [
     "SubscriptionEvents",
     "SUBSCRIPTION_EVENT_TYPES",
     "SUBSCRIPTION_BILLING_RULE_FIELDS",
+    "SUBSCRIPTION_ROUTING_FIELDS",
+    "SUBSCRIPTION_ROUTING_BLOCK_FIELDS",
+    "SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS",
     "SUBSCRIPTION_ROUTES",
     "is_subscription_active",
     "is_subscription_terminal",
@@ -179,8 +182,17 @@ class SubscriptionEvents:
     PENDING_CHANGE_APPLIED = "subscription.pending_change_applied"
     PAYMENT_CARD_SWAPPED = "subscription.payment_card_swapped"
     PAYMENT_METHOD_LOST = "subscription.payment_method_lost"
+    #: A charge stopped because of the subscription's routing pin (a ``STRICT``
+    #: target cannot take it); ``data``: :data:`SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS`.
+    #: The subscription waits in ``PAST_DUE`` (not canceled, not ``UNPAID``)
+    #: and the invoice is not retried automatically: change the pin with
+    #: ``update_routing()`` (the open invoice is charged again in the next retry
+    #: round) or, once the connection is fixed, retry the invoice. Sent once per block.
+    ROUTING_PIN_BLOCKED = "subscription.routing_pin_blocked"
     INVOICE_CREATED = "invoice.created"
     INVOICE_PAID = "invoice.paid"
+    #: ``data.retryable: False`` (with ``nextRetryAt: None``): the charge stopped
+    #: because of the routing pin and is not retried automatically.
     INVOICE_PAYMENT_FAILED = "invoice.payment_failed"
     INVOICE_VOIDED = "invoice.voided"
     CARD_ADDED = "card.added"
@@ -203,6 +215,7 @@ class SubscriptionEvents:
         PENDING_CHANGE_APPLIED,
         PAYMENT_CARD_SWAPPED,
         PAYMENT_METHOD_LOST,
+        ROUTING_PIN_BLOCKED,
         INVOICE_CREATED,
         INVOICE_PAID,
         INVOICE_PAYMENT_FAILED,
@@ -227,6 +240,24 @@ SUBSCRIPTION_BILLING_RULE_FIELDS = (
     "timezone",
     "lastDayOfMonthFix",
     "count",
+)
+
+#: Fields of a subscription's ``routing`` (only on a subscription with a pin):
+#: ``requested`` (the pin; a field not given is ``None``) and ``blocked``.
+SUBSCRIPTION_ROUTING_FIELDS = ("requested", "blocked")
+
+#: Fields of ``routing.blocked``: ``code`` (``payment.routing.*``), ``reason``
+#: (a ``RoutingPinReason`` value or ``None``) and ``at`` (ISO-8601).
+SUBSCRIPTION_ROUTING_BLOCK_FIELDS = ("code", "reason", "at")
+
+#: Fields of the ``subscription.routing_pin_blocked`` event ``data``.
+SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS = (
+    "subscriptionId",
+    "invoiceId",
+    "routing",
+    "code",
+    "reason",
+    "blockedAt",
 )
 
 _SUBS = "/api/v1/subscriptions"
@@ -258,6 +289,7 @@ SUBSCRIPTION_ROUTES = freeze_routes(
                 "billingCycleAnchorOverride",
                 "skipTrial",
                 "metadata",
+                "routing",
             ],
         ),
         "get": _route("GET", f"{_SUBS}/subscriptions/:subscriptionId"),
@@ -283,6 +315,13 @@ SUBSCRIPTION_ROUTES = freeze_routes(
             idempotencyKey="optional",
             required=["newPlanId"],
             optional=["behavior", "reason", "idempotencyKey"],
+        ),
+        # ``routing: None`` removes the pin; the key is required (an empty body is 400).
+        "updateRouting": _route(
+            "POST",
+            f"{_SUBS}/subscriptions/:subscriptionId/routing",
+            required=["routing"],
+            optional=["reason"],
         ),
         "auditLogs": _route(
             "GET",

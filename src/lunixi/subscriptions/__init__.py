@@ -18,12 +18,16 @@ from .client import (
     SubscriptionsClient,
     SubscriptionUsage,
 )
+from .routing import SubscriptionRouting, SubscriptionRoutingPinBlocked
 from .values import (
     SUBSCRIPTION_ACTIVE_STATES,
     SUBSCRIPTION_BILLING_RULE_FIELDS,
     SUBSCRIPTION_EVENT_TYPES,
     SUBSCRIPTION_PORTAL_HOSTED_BASE,
     SUBSCRIPTION_ROUTES,
+    SUBSCRIPTION_ROUTING_BLOCK_FIELDS,
+    SUBSCRIPTION_ROUTING_FIELDS,
+    SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS,
     SUBSCRIPTION_TERMINAL_STATES,
     SubscriptionBillingFrequency,
     SubscriptionCardVerificationMode,
@@ -66,6 +70,11 @@ __all__ = [
     "SUBSCRIPTION_EVENT_TYPES",
     "SUBSCRIPTION_BILLING_RULE_FIELDS",
     "SUBSCRIPTION_ROUTES",
+    "SUBSCRIPTION_ROUTING_FIELDS",
+    "SUBSCRIPTION_ROUTING_BLOCK_FIELDS",
+    "SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS",
+    "SubscriptionRouting",
+    "SubscriptionRoutingPinBlocked",
     "is_subscription_active",
     "is_subscription_terminal",
     "subscription_portal_url",

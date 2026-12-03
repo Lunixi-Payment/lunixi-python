@@ -29,6 +29,7 @@ from .promissory_note_values import (
     require_note_count,
     require_promissory_note_schedule,
 )
+from .routing_pin_values import assert_routing_pin_field, require_routing_pin
 
 __all__ = ["DirectMethodPaymentRequest", "assert_direct_method_payment_payload"]
 
@@ -187,6 +188,16 @@ class DirectMethodPaymentRequest:
             )
         return self
 
+    def with_card_reward_selection(
+        self, selection_id: str, amount: str
+    ) -> DirectMethodPaymentRequest:
+        """Attach the buyer-approved reward amount from query_card_rewards."""
+        self._payload["cardRewardSelection"] = {
+            "selectionId": _text(selection_id, "selectionId"),
+            "amountMinor": amount_minor(amount),
+        }
+        return self
+
     def with_force3d(self, value: bool) -> DirectMethodPaymentRequest:
         """Card only. ``True`` charges with 3D Secure (the response carries a REDIRECT action)."""
         self._payload["force3D"] = _boolean(value, "force3D")
@@ -239,6 +250,21 @@ class DirectMethodPaymentRequest:
         if not isinstance(items, (list, tuple)):
             raise ConfigurationError("basket_items must be a list.")
         self._payload["basketItems"] = [_object(item, "basket_items[]") for item in items]
+        return self
+
+    def with_routing(self, value: Any) -> DirectMethodPaymentRequest:
+        """Pins the payment to a provider and/or one of your connections.
+
+        ``value`` is a :class:`~lunixi.payments.RoutingPin` or a mapping of
+        ``providerCode``, ``credentialId`` and ``mode``. Card: ``STRICT`` uses
+        only the target (422 ``payment.routing.pin_not_eligible`` when it
+        cannot take the payment, nothing is charged); ``PREFER`` (default)
+        falls back to normal routing. Other methods: the block's
+        ``providerCode`` stays strict and must equal ``routing.providerCode``
+        when both are sent; ``mode`` applies to the connection choice. Not for
+        ``BANK_TRANSFER``.
+        """
+        self._payload["routing"] = require_routing_pin(value)
         return self
 
     def with_metadata(self, value: Mapping[str, Any]) -> DirectMethodPaymentRequest:
@@ -374,4 +400,15 @@ def assert_direct_method_payment_payload(payload: Any) -> None:
     installment = payload.get("installment")
     if installment is not None:
         _installment(installment)
+    if "cardRewardSelection" in payload:
+        selection = payload["cardRewardSelection"]
+        if not isinstance(selection, Mapping) or not isinstance(selection.get("selectionId"), str):
+            raise ConfigurationError("Invalid reward selection.")
+        amount_minor(selection.get("amountMinor"))
+    own = payload.get(own_block) if own_block != "card" else None
+    assert_routing_pin_field(
+        payload,
+        payment_method=method,
+        block_provider_code=own.get("providerCode") if isinstance(own, Mapping) else None,
+    )
     assert_order_details(payload, "A direct method payment")

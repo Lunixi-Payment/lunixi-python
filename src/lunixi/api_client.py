@@ -111,6 +111,7 @@ class ApiClient:
         idempotency_key: Optional[str] = None,
         max_retries: Optional[int] = None,
         result_on_error: Optional[Callable[[int, Dict[str, Any]], bool]] = None,
+        actor_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Sends one request and returns the decoded response envelope.
 
@@ -134,6 +135,9 @@ class ApiClient:
                 returned instead of raised — for a route whose documented
                 non-2xx answer is a result (a split payment that is still
                 running). Every other non-2xx answer raises as usual.
+            actor_id: Value for the ``X-Actor-Id`` header: the person in your
+                organization acting, on endpoints that record a person's
+                action. Validated by the operation that needs it.
 
         Raises:
             ValidationError: on 400.
@@ -153,6 +157,8 @@ class ApiClient:
             raise ConfigurationError("Unsupported HTTP method.")
         if idempotency_key is not None:
             header_value(idempotency_key, "idempotency_key")
+        if actor_id is not None:
+            header_value(actor_id, "actor_id")
         if (
             isinstance(body, Mapping)
             and path.startswith("/api/v1/payments/")
@@ -213,6 +219,7 @@ class ApiClient:
             retry_limit,
             _JSON_ACCEPT,
             result_on_error,
+            actor_id,
         )
         result = response.json()
         if fiat_route:
@@ -270,6 +277,7 @@ class ApiClient:
         retry_limit: int,
         accept: str,
         result_on_error: Optional[Callable[[int, Dict[str, Any]], bool]],
+        actor_id: Optional[str] = None,
     ) -> HttpResponse:
         """The attempt loop: returns a 2xx response (or an accepted error answer), else raises."""
         # 🔴 A write is retried ONLY with an idempotency key. Replaying an
@@ -284,6 +292,8 @@ class ApiClient:
             headers = self._build_headers(
                 upper_method, signed_path, raw_body, step_up, idempotency_key, accept
             )
+            if actor_id:
+                headers["X-Actor-Id"] = actor_id
 
             try:
                 response = self._config.transport.send(

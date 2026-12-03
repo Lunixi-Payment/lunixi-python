@@ -25,12 +25,14 @@ from ..configuration import Configuration
 from ..errors import ApiError, ConfigurationError
 from ..http.envelope import Page, data_of
 from ..http.transport import TransportError, encode_path_segment
+from ..payments.routing_pin_values import assert_routing_pin_field
 from .requests import CreatePaymentLinkRequest, iso_or_null, plain
 from .values import (
     ASSET_ID_PATTERN,
     IDEMPOTENCY_KEY_PATTERN,
     PAYMENT_LINK_ACTIONS,
     PAYMENT_LINK_ATTEMPT_LIST_FILTERS,
+    PAYMENT_LINK_CREATE_ONLY_FIELDS,
     PAYMENT_LINK_IMMUTABLE_FIELDS,
     PAYMENT_LINK_LIST_FILTERS,
     PAYMENT_LINK_PAYMENT_LIST_FILTERS,
@@ -47,7 +49,7 @@ __all__ = ["PaymentLinksClient"]
 
 _BASE = "/api/v1/payments/links"
 _IMAGES = _BASE + "/images"
-_CREATE_FIELDS = ("environment", *PAYMENT_LINK_SPEC_FIELDS)
+_CREATE_FIELDS = (*PAYMENT_LINK_CREATE_ONLY_FIELDS, *PAYMENT_LINK_SPEC_FIELDS)
 _TIME_FIELDS = ("startsAt", "expiresAt", "eventAt")
 _NESTED_LISTS = ("items", "customFields")
 _UPLOAD_SCHEMES = ("https", "http")
@@ -427,6 +429,7 @@ def _create_body(request: Any) -> Dict[str, Any]:
         )
     body = dict(body)
     _assert_known(body, _CREATE_FIELDS, "create")
+    _assert_checkout_routing(body)
     return _normalize(body)
 
 
@@ -443,7 +446,15 @@ def _update_body(changes: Any) -> Dict[str, Any]:
             )
     body = dict(changes)
     _assert_known(body, PAYMENT_LINK_SPEC_FIELDS, "update")
+    _assert_checkout_routing(body)
     return _normalize(body)
+
+
+def _assert_checkout_routing(body: Mapping[str, Any]) -> None:
+    """``checkout.routing``, when given, is a routing pin (``routing`` is not a top-level link field)."""
+    checkout = body.get("checkout")
+    if isinstance(checkout, Mapping):
+        assert_routing_pin_field(checkout, "checkout.routing")
 
 
 def _assert_known(body: Mapping[str, Any], allowed: Tuple[str, ...], operation: str) -> None:
