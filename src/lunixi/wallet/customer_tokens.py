@@ -290,12 +290,14 @@ class WalletCustomerTokens:
             if leader:
                 flight = _Flight()
                 self._inflight[customer_key] = flight
-        assert flight is not None
+        if flight is None:  # unreachable: set above under the lock
+            raise RuntimeError("refresh flight missing")
         if not leader:
             flight.done.wait()
             if flight.error is not None:
                 raise flight.error
-            assert flight.record is not None
+            if flight.record is None:
+                raise RuntimeError("refresh flight finished without a record")
             return flight.record
         try:
             flight.record = self._locked(

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.1 — 2026-12-03
+
+- Same features as 2.3.0, which was tagged but not published to PyPI: the CI security lint (bandit) stopped it. The wallet token module no longer uses `assert` for its single-flight bookkeeping, and the wallet error-code constants and the refresh-token pattern carry explicit `nosec B105` markers (they are codes and patterns, not secrets).
+
 ## 2.3.0 — 2026-12-03
 
 - Payments: refund to wallet. `payments().refund_to_wallet(payment_id, amount=?, reason=?, program_id=?, customer_id=?, idempotency_key=...)` (`POST /api/v1/payments/{id}/refund-to-wallet`, permission `payment:refund-to-wallet`, signed, key required; `amount` a positive minor-unit string, omitted = the remaining refundable amount; no wallet user found → the refund goes to the card; marketplace / split payments refused) and the read-only `payments().refund_to_wallet_eligibility(payment_id, customer_id=?, program_id=?)` (`POST …/refund-to-wallet/eligibility`, no key) → `{eligible, matchedBy, matchStrength, maskedTarget, defaultDestination, reason}`. Fields as a mapping or keywords (camelCase or snake_case); other fields are refused before sending. New `REFUND_TO_WALLET_FIELDS`, `REFUND_TO_WALLET_ELIGIBILITY_FIELDS`, `RefundToWalletMatchStrength`, `RefundToWalletMatchedBy`, `RefundToWalletEligibilityReason`, `WALLET_PARTIAL_REFUND_UNSUPPORTED` (`payment.refund.wallet_partial_unsupported`: a payment paid with the wallet is refunded only in full).
