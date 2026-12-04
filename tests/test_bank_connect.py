@@ -8,11 +8,22 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from lunixi.bank_connect import (
+    BANK_CONNECTION_EVENT_PATTERN,
+    BANK_CONNECTION_EVENT_TYPES,
+    BankAccountLinkMatchedBy,
     BankAccountTransactionReceived,
+    BankCapability,
+    BankCapabilityStatus,
+    BankCapabilityStatusReason,
     BankConnectEvents,
+    BankConnectionEvents,
+    BankConnectionProviderChanged,
+    BankConnectionStatusReason,
+    BankOnboardingMode,
     BankPosDayClosed,
     BankPosEvents,
     BankPosTransactionType,
+    BankProviderKind,
     BankTransactionDirection,
     BankTransferEvents,
     BankTransferStatus,
@@ -685,3 +696,96 @@ def test_pos_day_closed_reader():
     assert day.net_amount_minor == "145000"
     with pytest.raises(ConfigurationError, match="does not read"):
         BankPosDayClosed.from_event(event(BankTransferEvents.CREATED, data))
+
+
+def test_provider_changed_reader():
+    data = {
+        "previousConnectionId": CONNECTION,
+        "connectionId": "6c5b4a39-2817-4f6e-9d5c-4b3a29180716",
+        "bankEftCode": "0134",
+        "bankName": "Test Bank",
+        "previousProviderCode": "AGGREGATOR_A",
+        "providerCode": "BANK_A",
+        "providerDisplayName": "Bank A",
+        "status": "ACTIVE",
+        "accountLinks": [
+            {"fromAccountId": ACCOUNT, "toAccountId": OTHER_ACCOUNT, "matchedBy": "IBAN"},
+            {"fromAccountId": "a-2", "toAccountId": "b-2", "matchedBy": "SOMETHING_NEW"},
+            "not-a-link",
+        ],
+        "changedAt": "2026-12-04T10:00:00.000Z",
+    }
+    changed = BankConnectionProviderChanged.from_event(
+        event(BankConnectionEvents.PROVIDER_CHANGED, data)
+    )
+    assert changed.previous_connection_id == CONNECTION
+    assert (changed.previous_provider_code, changed.provider_code) == ("AGGREGATOR_A", "BANK_A")
+    assert changed.provider_display_name == "Bank A"
+    assert len(changed.account_links) == 2
+    link = changed.account_links[0]
+    assert (link.from_account_id, link.to_account_id, link.matched_by) == (
+        ACCOUNT,
+        OTHER_ACCOUNT,
+        BankAccountLinkMatchedBy.IBAN,
+    )
+    assert changed.account_links[1].matched_by == "SOMETHING_NEW"
+    assert changed.changed_at == "2026-12-04T10:00:00.000Z"
+    with pytest.raises(ConfigurationError, match="does not read"):
+        BankConnectionProviderChanged.from_event(event(BankPosEvents.DAY_CLOSED, data))
+
+
+def test_provider_changed_reader_with_null_fields():
+    data = {"connectionId": CONNECTION, "providerDisplayName": None, "accountLinks": None}
+    changed = BankConnectionProviderChanged.from_event(
+        event(BankConnectionEvents.PROVIDER_CHANGED, data)
+    )
+    assert changed.connection_id == CONNECTION
+    assert changed.provider_display_name is None and changed.previous_connection_id is None
+    assert changed.account_links == ()
+
+
+def test_provider_choice_values():
+    assert BankConnectionEvents.PROVIDER_CHANGED == "bank_connection.provider_changed"
+    assert BANK_CONNECTION_EVENT_PATTERN == "bank_connection.*"
+    assert BANK_CONNECTION_EVENT_TYPES == ("bank_connection.provider_changed",)
+    assert BankProviderKind.ALL == ("BANK_DIRECT", "AGGREGATOR", "SIMULATOR")
+    assert BankOnboardingMode.ALL == ("MANUAL", "API")
+    assert BankCapabilityStatus.ALL == (
+        "ENABLED",
+        "DISABLED",
+        "SETUP_REQUIRED",
+        "BANK_DENIED",
+        "UNAVAILABLE",
+    )
+    assert BankCapabilityStatusReason.ALL == (
+        "merchant_disabled",
+        "credential_fields",
+        "signing_certificate",
+        "provider_denied",
+        "not_supported_by_provider",
+    )
+    assert BankConnectionStatusReason.PROVIDER_MIGRATED == "provider_migrated"
+    assert BankAccountLinkMatchedBy.ALL == ("IBAN", "ACCOUNT_NUMBER")
+    assert BankCapability.POS_ACQUIRING in BankCapability.ALL
+
+
+def test_connection_provider_fields_pass_through(client_factory):
+    connection = {
+        "connectionId": CONNECTION,
+        "bank": {"bankId": "b-1", "eftCode": "0134"},
+        "status": "ACTIVE",
+        "accountCount": 1,
+        "providerCode": "BANK_A",
+        "providerDisplayName": "Bank A",
+        "capabilities": ["ACCOUNT_LIST", "BALANCE"],
+        "capabilityStatus": [
+            {"capability": "ACCOUNT_LIST", "status": "ENABLED"},
+            {"capability": "POS_ACQUIRING", "status": "DISABLED", "reason": "merchant_disabled"},
+            {"capability": "FX_EXCHANGE", "status": "SOMETHING_NEW"},
+        ],
+    }
+    _, client = client_factory(json_response(envelope(connection)))
+    answer = client.bank_connect().get_connection(CONNECTION)
+    assert answer["providerCode"] == "BANK_A"
+    assert answer["capabilityStatus"][1]["reason"] == BankCapabilityStatusReason.MERCHANT_DISABLED
+    assert answer["capabilityStatus"][2]["status"] == "SOMETHING_NEW"

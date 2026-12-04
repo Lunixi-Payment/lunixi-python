@@ -8,6 +8,8 @@ Available on a connection whose ``capabilities`` include ``OUTGOING_TRANSFER``
 signed and needs the ``bank-connect:transfer`` scope; the key must have an IP
 allowlist and the request must come from a listed IP (403
 ``bank_connect.auth.ip_allowlist_required`` / ``bank_connect.auth.ip_not_allowed``).
+When the feature is turned off on the connection (``capabilityStatus``), the
+call is 409 ``bank_connect.capability.disabled`` (``details.capability``).
 
 With an API key there is no e-mail code: the key's scope, the signature and
 the source IP approve the transfer, so a created transfer is ``SUBMITTED`` and

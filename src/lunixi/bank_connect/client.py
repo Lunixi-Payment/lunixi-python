@@ -88,14 +88,34 @@ class BankConnectClient:
         self.pos_accounts = BankPosClient(api)
 
     def list_banks(self, **filters: Any) -> Page:
-        """The bank catalogue: whether each bank can be connected and what is read from it."""
+        """The bank catalogue: whether each bank can be connected and what is read from it.
+
+        Each bank's ``providers`` lists the providers it can be connected
+        through (``providerCode``, ``displayName``, ``kind``
+        :class:`~lunixi.bank_connect.values.BankProviderKind`,
+        ``capabilities``, ``onboardingMode``
+        :class:`~lunixi.bank_connect.values.BankOnboardingMode`,
+        ``recommended``), the recommended one first; empty for a
+        ``COMING_SOON`` bank. The bank's ``capabilities`` are those of the
+        recommended provider. The provider is chosen in the Lunixi dashboard.
+        """
         return items_page(self._read("/banks", build_query(filters, "listBanks")))
 
     def iterate_banks(self, **filters: Any) -> Iterator[Any]:
         return paginate(lambda page: self.list_banks(**page), filters)
 
     def list_connections(self, **filters: Any) -> Page:
-        """Your bank connections, newest first. ``status`` takes one value or a list."""
+        """Your bank connections, newest first. ``status`` takes one value or a list.
+
+        A connection carries its provider (``providerCode``,
+        ``providerDisplayName``), ``capabilities`` (only the ``ENABLED``
+        features) and ``capabilityStatus`` — ``{capability, status, reason?,
+        since?}`` per feature
+        (:class:`~lunixi.bank_connect.values.BankCapabilityStatus`,
+        :class:`~lunixi.bank_connect.values.BankCapabilityStatusReason`).
+        Changing the provider and turning features on or off happen in the
+        Lunixi dashboard only.
+        """
         return items_page(self._read("/connections", build_query(filters, "listConnections")))
 
     def iterate_connections(self, **filters: Any) -> Iterator[Any]:

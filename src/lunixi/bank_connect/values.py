@@ -21,9 +21,18 @@ __all__ = [
     "BankAvailability",
     "BankCapability",
     "BankSyncStatus",
+    "BankProviderKind",
+    "BankOnboardingMode",
+    "BankCapabilityStatus",
+    "BankCapabilityStatusReason",
+    "BankConnectionStatusReason",
+    "BankAccountLinkMatchedBy",
     "BankConnectEvents",
     "BANK_CONNECT_EVENT_PATTERN",
     "BANK_CONNECT_EVENT_TYPES",
+    "BankConnectionEvents",
+    "BANK_CONNECTION_EVENT_PATTERN",
+    "BANK_CONNECTION_EVENT_TYPES",
     "BANK_CONNECT_FILTERS",
     "BANK_CONNECT_MAX_LIMIT",
     "BANK_CONNECT_MAX_ACCOUNT_FILTER",
@@ -151,12 +160,18 @@ class BankAvailability:
 
 
 class BankCapability:
-    """What a bank or a connection offers (``capabilities``).
+    """What a bank, a provider or a connection offers (``capabilities``).
 
+    A bank's ``capabilities`` are those of its recommended provider; a
+    connection's ``capabilities`` list only the features that are ``ENABLED``
+    (see ``capabilityStatus`` and :class:`BankCapabilityStatus`).
     ``OUTGOING_TRANSFER`` and ``FX_EXCHANGE``: the connection can send
     transfers (``bank_connect().transfers``) and exchange currency
     (``bank_connect().fx``). ``POS_ACQUIRING``: the bank's merchant (POS)
-    records are read (``bank_connect().pos_accounts``); it cannot be turned off.
+    records are read (``bank_connect().pos_accounts``). Every feature but
+    ``ACCOUNT_LIST``, ``POS_ACQUIRING`` included, can be turned on and off in
+    the Lunixi dashboard; a call that needs a feature turned off is 409
+    ``bank_connect.capability.disabled`` (``details.capability``).
     """
 
     ACCOUNT_LIST = "ACCOUNT_LIST"
@@ -176,6 +191,86 @@ class BankSyncStatus:
     ALL = (QUEUED, SCHEDULED)
 
 
+class BankProviderKind:
+    """Kind of a bank's provider (``providers[].kind`` of ``list_banks()``); unknown values are kept.
+
+    ``BANK_DIRECT``: the bank's own channel. ``AGGREGATOR``: a service that
+    connects several banks. ``SIMULATOR``: the test bank.
+    """
+
+    BANK_DIRECT = "BANK_DIRECT"
+    AGGREGATOR = "AGGREGATOR"
+    SIMULATOR = "SIMULATOR"
+    ALL = (BANK_DIRECT, AGGREGATOR, SIMULATOR)
+
+
+class BankOnboardingMode:
+    """How a provider is set up (``providers[].onboardingMode``); unknown values are kept.
+
+    ``MANUAL``: through the bank's own process (branch or bank application).
+    ``API``: set up online.
+    """
+
+    MANUAL = "MANUAL"
+    API = "API"
+    ALL = (MANUAL, API)
+
+
+class BankCapabilityStatus:
+    """Status of one feature of a connection (``capabilityStatus[].status``); unknown values are kept.
+
+    ``ENABLED``: in use (only these are in ``capabilities``). ``DISABLED``:
+    turned off in the dashboard. ``SETUP_REQUIRED``: credentials or a signing
+    certificate for it are missing. ``BANK_DENIED``: the bank did not authorise
+    it; the other features keep working. ``UNAVAILABLE``: the connection's
+    provider does not offer it.
+    """
+
+    ENABLED = "ENABLED"
+    DISABLED = "DISABLED"
+    SETUP_REQUIRED = "SETUP_REQUIRED"
+    BANK_DENIED = "BANK_DENIED"
+    UNAVAILABLE = "UNAVAILABLE"
+    ALL = (ENABLED, DISABLED, SETUP_REQUIRED, BANK_DENIED, UNAVAILABLE)
+
+
+class BankCapabilityStatusReason:
+    """Why a feature is not ``ENABLED`` (``capabilityStatus[].reason``); unknown values are kept."""
+
+    MERCHANT_DISABLED = "merchant_disabled"
+    CREDENTIAL_FIELDS = "credential_fields"
+    SIGNING_CERTIFICATE = "signing_certificate"
+    PROVIDER_DENIED = "provider_denied"
+    NOT_SUPPORTED_BY_PROVIDER = "not_supported_by_provider"
+    ALL = (
+        MERCHANT_DISABLED,
+        CREDENTIAL_FIELDS,
+        SIGNING_CERTIFICATE,
+        PROVIDER_DENIED,
+        NOT_SUPPORTED_BY_PROVIDER,
+    )
+
+
+class BankConnectionStatusReason:
+    """Codes of a connection's ``statusReasonCode``; other codes may appear and are kept.
+
+    ``provider_migrated``: the connection was moved to another provider and is
+    ``DISCONNECTED``; the new connection is announced by the
+    ``bank_connection.provider_changed`` webhook.
+    """
+
+    PROVIDER_MIGRATED = "provider_migrated"
+
+
+class BankAccountLinkMatchedBy:
+    """How an account of the previous connection was matched to the new one after a provider change
+    (``accountLinks[].matchedBy`` of ``bank_connection.provider_changed``); unknown values are kept."""
+
+    IBAN = "IBAN"
+    ACCOUNT_NUMBER = "ACCOUNT_NUMBER"
+    ALL = (IBAN, ACCOUNT_NUMBER)
+
+
 class BankConnectEvents:
     """Bank-account webhook event types, verified with :class:`~lunixi.webhook.verifier.WebhookVerifier`."""
 
@@ -191,6 +286,24 @@ class BankConnectEvents:
 
 BANK_CONNECT_EVENT_PATTERN = BankConnectEvents.ALL_EVENTS
 BANK_CONNECT_EVENT_TYPES = BankConnectEvents.ALL
+
+
+class BankConnectionEvents:
+    """Bank connection webhook event types (``bank_connection.*``), verified with
+    :class:`~lunixi.webhook.verifier.WebhookVerifier`; read the payload with
+    :class:`~lunixi.bank_connect.events.BankConnectionProviderChanged`."""
+
+    #: A connection was moved to another provider (chosen in the dashboard):
+    #: the previous connection is ``DISCONNECTED`` (``provider_migrated``) and
+    #: its accounts are matched to the new connection's accounts. Once per move.
+    PROVIDER_CHANGED = "bank_connection.provider_changed"
+    #: Subscription pattern covering every bank connection event.
+    ALL_EVENTS = "bank_connection.*"
+    ALL = (PROVIDER_CHANGED,)
+
+
+BANK_CONNECTION_EVENT_PATTERN = BankConnectionEvents.ALL_EVENTS
+BANK_CONNECTION_EVENT_TYPES = BankConnectionEvents.ALL
 
 
 class BankTransferStatus:

@@ -3,8 +3,9 @@
 ``/api/v1/bank-connect/pos-accounts``: merchant accounts, terminals, POS
 transactions, the value date calendar and the end-of-day summary. These are
 the bank's records: every terminal of yours at the bank is included (other
-devices, virtual POS, e-commerce). They are read only on a connection whose
-``capabilities`` has ``POS_ACQUIRING``. Card numbers are masked; amounts are
+devices, virtual POS, e-commerce). They are read only while the connection's
+``capabilities`` has ``POS_ACQUIRING`` (it can be turned off in the Lunixi
+dashboard; records already read stay readable). Card numbers are masked; amounts are
 minor-unit strings; a field without a value is ``None``.
 
 Scopes: ``bank-connect:view`` for accounts, terminals and
@@ -130,7 +131,8 @@ class BankPosClient:
 
         ``SCHEDULED`` with ``scheduledAt`` when the bank's read interval has
         not passed; a request while one is waiting joins it
-        (``coalesced: True``).
+        (``coalesced: True``). 409 ``bank_connect.capability.disabled`` when
+        ``POS_ACQUIRING`` is turned off on the connection.
         """
         path = f"{_BASE}{_account_path(pos_account_id)}/sync"
         return data_of(self._api.request("POST", path, None, step_up=True))

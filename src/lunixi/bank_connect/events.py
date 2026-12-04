@@ -9,6 +9,8 @@
         transfer = BankTransferWebhookData.from_event(event)
     elif event.type == BankPosEvents.DAY_CLOSED:
         day = BankPosDayClosed.from_event(event)
+    elif event.type == BankConnectionEvents.PROVIDER_CHANGED:
+        changed = BankConnectionProviderChanged.from_event(event)
 
 Values the bank did not send are ``None``; amounts are minor-unit strings.
 Deduplicate on the event id: it is the same on every redelivery.
@@ -17,12 +19,18 @@ Deduplicate on the event id: it is the same on every redelivery.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Tuple
 
 from .._events import event_data, int_field, text_field
-from .values import BankConnectEvents, BankPosEvents, BankTransferEvents
+from .values import BankConnectEvents, BankConnectionEvents, BankPosEvents, BankTransferEvents
 
-__all__ = ["BankAccountTransactionReceived", "BankTransferWebhookData", "BankPosDayClosed"]
+__all__ = [
+    "BankAccountTransactionReceived",
+    "BankTransferWebhookData",
+    "BankPosDayClosed",
+    "BankConnectionAccountLink",
+    "BankConnectionProviderChanged",
+]
 
 
 @dataclass(frozen=True)
@@ -165,5 +173,73 @@ class BankPosDayClosed:
             net_amount_minor=text_field(data, "netAmountMinor"),
             commission_amount_minor=text_field(data, "commissionAmountMinor"),
             currency=text_field(data, "currency"),
+            raw=data,
+        )
+
+
+@dataclass(frozen=True)
+class BankConnectionAccountLink:
+    """One account of the previous connection matched to an account of the new connection.
+
+    ``matched_by`` is ``IBAN`` or ``ACCOUNT_NUMBER``
+    (:class:`~lunixi.bank_connect.values.BankAccountLinkMatchedBy`); unknown values are kept.
+    """
+
+    from_account_id: Optional[str]
+    to_account_id: Optional[str]
+    matched_by: Optional[str]
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, Any]) -> "BankConnectionAccountLink":
+        return cls(
+            from_account_id=text_field(data, "fromAccountId"),
+            to_account_id=text_field(data, "toAccountId"),
+            matched_by=text_field(data, "matchedBy"),
+        )
+
+
+@dataclass(frozen=True)
+class BankConnectionProviderChanged:
+    """``bank_connection.provider_changed``: a connection was moved to another provider.
+
+    The previous connection (``previous_connection_id``) is ``DISCONNECTED``
+    with ``statusReasonCode`` ``provider_migrated``; ``connection_id`` is the
+    new connection. ``account_links`` maps each matched account of the
+    previous connection to the new one — use it to move stored account ids.
+    Choosing or changing the provider happens in the Lunixi dashboard only.
+    """
+
+    previous_connection_id: Optional[str]
+    connection_id: Optional[str]
+    bank_eft_code: Optional[str]
+    bank_name: Optional[str]
+    previous_provider_code: Optional[str]
+    provider_code: Optional[str]
+    provider_display_name: Optional[str]
+    status: Optional[str]
+    account_links: Tuple[BankConnectionAccountLink, ...]
+    changed_at: Optional[str]
+    raw: Mapping[str, Any] = field(repr=False)
+
+    @classmethod
+    def from_event(cls, event: Any) -> "BankConnectionProviderChanged":
+        reader = "BankConnectionProviderChanged.from_event"
+        data = event_data(event, BankConnectionEvents.ALL, reader)
+        links = data.get("accountLinks")
+        return cls(
+            previous_connection_id=text_field(data, "previousConnectionId"),
+            connection_id=text_field(data, "connectionId"),
+            bank_eft_code=text_field(data, "bankEftCode"),
+            bank_name=text_field(data, "bankName"),
+            previous_provider_code=text_field(data, "previousProviderCode"),
+            provider_code=text_field(data, "providerCode"),
+            provider_display_name=text_field(data, "providerDisplayName"),
+            status=text_field(data, "status"),
+            account_links=tuple(
+                BankConnectionAccountLink.from_mapping(link)
+                for link in (links if isinstance(links, list) else [])
+                if isinstance(link, Mapping)
+            ),
+            changed_at=text_field(data, "changedAt"),
             raw=data,
         )
