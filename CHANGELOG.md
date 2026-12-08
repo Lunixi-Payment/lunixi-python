@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.5.2 — 2026-12-08
+
+- 2.5.1 was tagged but not published: the public repository CI failed on `pip-audit` for the development lock (`filelock` 4.2.5). The development lock now pins `filelock` 4.3.3; the published package and its runtime dependencies are unchanged. Everything listed under 2.5.0 ships in 2.5.2.
+
 ## 2.5.1 — 2026-12-08
 
 - Same features as 2.5.0, which was tagged but not published to PyPI: the CI lint (`ruff check` / `ruff format --check`) stopped it. Imports and formatting in the fraud named-list and identity modules are tidied; behaviour is unchanged.
