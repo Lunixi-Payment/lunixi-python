@@ -193,9 +193,7 @@ IDENTITY_ROUTES = freeze_routes(
         ),
         "getAgentMandate": _route("GET", f"{_MANDATES}/:mandateId"),
         "listAgentMandates": _route("GET", _MANDATES, query=["limit", "cursor", "status"]),
-        "revokeAgentMandate": _route(
-            "POST", f"{_MANDATES}/:mandateId/revoke", optional=["reason"]
-        ),
+        "revokeAgentMandate": _route("POST", f"{_MANDATES}/:mandateId/revoke", optional=["reason"]),
     }
 )
 

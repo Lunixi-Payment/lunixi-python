@@ -17,7 +17,6 @@ from .named_list_values import (
     NAMED_LIST_CREATE_FIELDS,
     NAMED_LIST_ITEM_FIELDS,
     NAMED_LIST_LIMITS,
-    NAMED_LIST_REMOVE_FIELDS,
     NAMED_LIST_SLUG_PATTERN,
     NAMED_LIST_UPDATE_FIELDS,
     NAMED_LIST_VALUE_KINDS,
@@ -38,10 +37,14 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 def _reject_unknown(mapping: Mapping[str, Any], allowed: Sequence[str], where: str) -> None:
     for key in mapping:
         if key not in allowed:
-            raise ConfigurationError(f'Unknown {where} field "{key}"; the gateway rejects it with 400.')
+            raise ConfigurationError(
+                f'Unknown {where} field "{key}"; the gateway rejects it with 400.'
+            )
 
 
-def _optional_text(mapping: Mapping[str, Any], key: str, limit: int, field: Optional[str] = None) -> None:
+def _optional_text(
+    mapping: Mapping[str, Any], key: str, limit: int, field: Optional[str] = None
+) -> None:
     if key not in mapping:
         return
     value = mapping[key]
@@ -117,7 +120,9 @@ def to_add_items_body(items: Any, dry_run: Optional[bool]) -> Dict[str, Any]:
         _reject_unknown(item, NAMED_LIST_ITEM_FIELDS, where)
         value = item.get("value")
         if not isinstance(value, str) or not value or len(value) > value_limit:
-            raise ConfigurationError(f"{where}.value must be a non-empty string of at most {value_limit} characters.")
+            raise ConfigurationError(
+                f"{where}.value must be a non-empty string of at most {value_limit} characters."
+            )
         _optional_text(item, "note", NAMED_LIST_LIMITS["noteLength"], f"{where}.note")
         if "expiresAt" in item and not _is_iso(item["expiresAt"]):
             raise ConfigurationError(f"{where}.expiresAt must be an ISO 8601 date-time string.")
@@ -136,7 +141,9 @@ def to_remove_items_body(values: Any, item_ids: Any) -> Dict[str, Any]:
     for key, entries in (("values", values), ("itemIds", item_ids)):
         if entries is None:
             continue
-        if not isinstance(entries, (list, tuple)) or any(not isinstance(e, str) or not e for e in entries):
+        if not isinstance(entries, (list, tuple)) or any(
+            not isinstance(e, str) or not e for e in entries
+        ):
             raise ConfigurationError(f"{key} must be a list of non-empty strings.")
         if key == "itemIds" and any(not _UUID.fullmatch(e) for e in entries):
             raise ConfigurationError("itemIds must hold item UUIDs.")
@@ -160,6 +167,8 @@ def to_items_query(limit: Any, offset: Any, search: Any) -> Dict[str, Any]:
         query["offset"] = offset
     if search is not None and search != "":
         if not isinstance(search, str) or len(search) > NAMED_LIST_LIMITS["valueLength"]:
-            raise ConfigurationError(f"search must be a string of at most {NAMED_LIST_LIMITS['valueLength']} characters.")
+            raise ConfigurationError(
+                f"search must be a string of at most {NAMED_LIST_LIMITS['valueLength']} characters."
+            )
         query["search"] = search
     return query

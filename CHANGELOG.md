@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.5.1 — 2026-12-08
+
+- Same features as 2.5.0, which was tagged but not published to PyPI: the CI lint (`ruff check` / `ruff format --check`) stopped it. Imports and formatting in the fraud named-list and identity modules are tidied; behaviour is unchanged.
+
 ## 2.5.0 — 2026-12-08
 
 - Fraud: named lists (`/api/v1/fraud/named-lists`), referenced in rule values as `@list:<slug>`; changes reach decisions within seconds without republishing the flow. `fraud().named_lists.list(include_archived=...)`, `create(named_list, actor_id=...)`, `update(list_id, changes, actor_id=...)`, `archive(list_id, actor_id=...)`, `list_items(list_id, limit=, offset=, search=)`, `add_items(list_id, items, actor_id=..., dry_run=...)`, `remove_items(list_id, actor_id=..., values=, item_ids=)`. Needs the `fraud:manage_lists` permission. Writes send `actor_id` as `X-Actor-Id` (the person making the change, written to the audit log; 1-64 characters of letters, digits and `. _ @ + -`, checked before sending). `add_items` takes up to 5,000 values per call and returns a `verdict` per row (`new`, `already_listed`, `duplicate_in_request`, `invalid` with a `reason`); a dry run writes nothing. Unknown fields, a bad slug or value kind, a list id that is not a UUID and over-long texts are rejected before sending. New values `NAMED_LIST_VALUE_KINDS`, `NAMED_LIST_PERSONAL_DATA_KINDS`, `NAMED_LIST_ITEM_VERDICTS`, `NAMED_LIST_ITEM_REASONS`, `NAMED_LIST_SCOPES`, `NAMED_LIST_STATUSES`, `NAMED_LIST_CREATE_FIELDS`, `NAMED_LIST_UPDATE_FIELDS`, `NAMED_LIST_ITEM_FIELDS`, `NAMED_LIST_REMOVE_FIELDS`, `NAMED_LIST_REFERENCE_PREFIX`, `NAMED_LIST_SLUG_PATTERN`, `NAMED_LIST_LIMITS` (in `lunixi.fraud`).

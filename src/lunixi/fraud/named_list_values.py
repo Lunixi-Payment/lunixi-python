@@ -43,10 +43,20 @@ NAMED_LIST_VALUE_KINDS: Tuple[str, ...] = (
 )
 
 #: Stored only as a keyed digest plus a mask; returned masked.
-NAMED_LIST_PERSONAL_DATA_KINDS: Tuple[str, ...] = ("email", "phone", "tc_number", "card_fingerprint")
+NAMED_LIST_PERSONAL_DATA_KINDS: Tuple[str, ...] = (
+    "email",
+    "phone",
+    "tc_number",
+    "card_fingerprint",
+)
 
 #: Per-row result of ``add_items``.
-NAMED_LIST_ITEM_VERDICTS: Tuple[str, ...] = ("new", "duplicate_in_request", "already_listed", "invalid")
+NAMED_LIST_ITEM_VERDICTS: Tuple[str, ...] = (
+    "new",
+    "duplicate_in_request",
+    "already_listed",
+    "invalid",
+)
 
 #: ``reason`` of an ``invalid`` row.
 NAMED_LIST_ITEM_REASONS: Tuple[str, ...] = ("invalid_value", "note_too_long", "invalid_expires_at")

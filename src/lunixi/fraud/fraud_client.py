@@ -30,7 +30,6 @@ from ..errors import ConfigurationError
 from ..http.envelope import Page, data_of
 from ..http.transport import encode_path_segment
 from .evaluate_request import to_evaluate_body
-from .results import EventBatchResult, EventResult, FraudDecision
 from .named_list_request import (
     to_add_items_body,
     to_create_body,
@@ -39,6 +38,7 @@ from .named_list_request import (
     to_remove_items_body,
     to_update_body,
 )
+from .results import EventBatchResult, EventResult, FraudDecision
 from .uk_claim_request import to_actor_id, to_uk_claim_body
 
 __all__ = [
@@ -300,7 +300,9 @@ class FraudNamedListsClient:
         segment = to_list_id(list_id)
         actor = to_actor_id(actor_id, _LIST_ACTOR)
         body = to_update_body(changes)
-        return _mapping(self._api.request("PATCH", f"{_BASE}/named-lists/{segment}", body, actor_id=actor))
+        return _mapping(
+            self._api.request("PATCH", f"{_BASE}/named-lists/{segment}", body, actor_id=actor)
+        )
 
     def archive(self, list_id: str, *, actor_id: str) -> Dict[str, Any]:
         """Archives a list.
@@ -310,7 +312,9 @@ class FraudNamedListsClient:
         """
         segment = to_list_id(list_id)
         actor = to_actor_id(actor_id, _LIST_ACTOR)
-        return _mapping(self._api.request("DELETE", f"{_BASE}/named-lists/{segment}", actor_id=actor))
+        return _mapping(
+            self._api.request("DELETE", f"{_BASE}/named-lists/{segment}", actor_id=actor)
+        )
 
     def list_items(
         self,
@@ -368,7 +372,9 @@ class FraudNamedListsClient:
         actor = to_actor_id(actor_id, _LIST_ACTOR)
         body = to_remove_items_body(values, item_ids)
         return _mapping(
-            self._api.request("POST", f"{_BASE}/named-lists/{segment}/items/remove", body, actor_id=actor)
+            self._api.request(
+                "POST", f"{_BASE}/named-lists/{segment}/items/remove", body, actor_id=actor
+            )
         )
 
 

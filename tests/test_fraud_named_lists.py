@@ -45,7 +45,9 @@ def list_requests(transport) -> list:
 
 
 class TestReads:
-    def test_list_reads_the_lists_array_and_sends_include_archived_only_when_true(self, client_factory):
+    def test_list_reads_the_lists_array_and_sends_include_archived_only_when_true(
+        self, client_factory
+    ):
         transport, client = client_factory(
             json_response(envelope({"lists": [list_view()]})),
             json_response({"lists": []}),
@@ -60,7 +62,9 @@ class TestReads:
     def test_list_items_sends_the_page_query_without_actor(self, client_factory):
         page = {"list": list_view(), "items": [], "total": 0, "limit": 100, "offset": 200}
         transport, client = client_factory(json_response(envelope(page)))
-        result = client.fraud().named_lists.list_items(LIST_ID, limit=100, offset=200, search="a@b.co")
+        result = client.fraud().named_lists.list_items(
+            LIST_ID, limit=100, offset=200, search="a@b.co"
+        )
         assert result["offset"] == 200
         request = transport.last
         assert request.method == "GET"
@@ -71,7 +75,12 @@ class TestReads:
 class TestWrites:
     def test_writes_use_the_documented_method_path_and_actor(self, client_factory):
         add_result = {
-            "dryRun": False, "listVersion": 2, "itemCount": 2, "added": 2, "duplicates": 0, "invalid": 1,
+            "dryRun": False,
+            "listVersion": 2,
+            "itemCount": 2,
+            "added": 2,
+            "duplicates": 0,
+            "invalid": 1,
             "rows": [
                 {"index": 0, "verdict": "new", "value": "C-10045"},
                 {"index": 1, "verdict": "invalid", "reason": "invalid_value"},
@@ -82,14 +91,25 @@ class TestWrites:
             json_response(envelope(list_view(label="VIP"))),
             json_response(envelope(list_view(status="ARCHIVED"))),
             json_response(envelope(add_result), 201),
-            json_response(envelope({"removed": 1, "notFound": 0, "invalid": 0, "listVersion": 3, "itemCount": 1})),
+            json_response(
+                envelope(
+                    {"removed": 1, "notFound": 0, "invalid": 0, "listVersion": 3, "itemCount": 1}
+                )
+            ),
         )
         lists = client.fraud().named_lists
-        created = lists.create({"slug": "vip_customers", "label": "VIP customers", "valueKind": "customer_id"}, actor_id=ACTOR)
+        created = lists.create(
+            {"slug": "vip_customers", "label": "VIP customers", "valueKind": "customer_id"},
+            actor_id=ACTOR,
+        )
         assert created["id"] == LIST_ID
         lists.update(LIST_ID, {"label": "VIP"}, actor_id=ACTOR)
         assert lists.archive(LIST_ID, actor_id=ACTOR)["status"] == "ARCHIVED"
-        added = lists.add_items(LIST_ID, [{"value": "C-10045", "note": "Corporate account"}, {"value": "??"}], actor_id=ACTOR)
+        added = lists.add_items(
+            LIST_ID,
+            [{"value": "C-10045", "note": "Corporate account"}, {"value": "??"}],
+            actor_id=ACTOR,
+        )
         assert added["rows"][1]["reason"] == "invalid_value"
         assert lists.remove_items(LIST_ID, values=["C-10046"], actor_id=ACTOR)["removed"] == 1
 
@@ -102,15 +122,23 @@ class TestWrites:
             ("POST", f"{BASE}/{LIST_ID}/items/remove"),
         ]
         assert all(r.header("X-Actor-Id") == ACTOR for r in sent)
-        assert json.loads(sent[0].body) == {"slug": "vip_customers", "label": "VIP customers", "valueKind": "customer_id"}
+        assert json.loads(sent[0].body) == {
+            "slug": "vip_customers",
+            "label": "VIP customers",
+            "valueKind": "customer_id",
+        }
         assert json.loads(sent[1].body) == {"label": "VIP"}
         assert not sent[2].body
         assert "dryRun" not in json.loads(sent[3].body)
         assert json.loads(sent[4].body) == {"values": ["C-10046"]}
 
     def test_add_items_sends_dry_run(self, client_factory):
-        transport, client = client_factory(json_response(envelope({"dryRun": True, "rows": []}), 201))
-        client.fraud().named_lists.add_items(LIST_ID, [{"value": "TR"}], actor_id=ACTOR, dry_run=True)
+        transport, client = client_factory(
+            json_response(envelope({"dryRun": True, "rows": []}), 201)
+        )
+        client.fraud().named_lists.add_items(
+            LIST_ID, [{"value": "TR"}], actor_id=ACTOR, dry_run=True
+        )
         assert json.loads(transport.last.body)["dryRun"] is True
 
     @pytest.mark.parametrize("actor_id", [None, "", "a:b", "x" * 65])
@@ -132,23 +160,49 @@ NAMED_LIST = {"slug": "vip_customers", "label": "VIP", "valueKind": "customer_id
 @pytest.mark.parametrize(
     "call, match",
     [
-        (lambda l: l.create(dict(NAMED_LIST, slug="VIP"), actor_id=ACTOR), "slug"),
-        (lambda l: l.create(dict(NAMED_LIST, slug="1ab"), actor_id=ACTOR), "slug"),
-        (lambda l: l.create(dict(NAMED_LIST, valueKind="iban"), actor_id=ACTOR), "valueKind"),
-        (lambda l: l.create(dict(NAMED_LIST, label="x" * 121), actor_id=ACTOR), "label"),
-        (lambda l: l.create(dict(NAMED_LIST, merchantId="m"), actor_id=ACTOR), "merchantId"),
-        (lambda l: l.update(LIST_ID, {}, actor_id=ACTOR), "label"),
-        (lambda l: l.update(LIST_ID, {"valueKind": "ip"}, actor_id=ACTOR), "valueKind"),
-        (lambda l: l.update("not-a-uuid", {"label": "A"}, actor_id=ACTOR), "UUID"),
-        (lambda l: l.add_items(LIST_ID, [], actor_id=ACTOR), "1 to 5000"),
-        (lambda l: l.add_items(LIST_ID, [{"value": str(i)} for i in range(5001)], actor_id=ACTOR), "1 to 5000"),
-        (lambda l: l.add_items(LIST_ID, [{"value": "x", "note": "n" * 201}], actor_id=ACTOR), "note"),
-        (lambda l: l.add_items(LIST_ID, [{"value": "x", "expiresAt": "soon"}], actor_id=ACTOR), "expiresAt"),
-        (lambda l: l.add_items(LIST_ID, [{"value": "x", "merchantId": "m"}], actor_id=ACTOR), "merchantId"),
-        (lambda l: l.remove_items(LIST_ID, actor_id=ACTOR), "1 to 5000"),
-        (lambda l: l.remove_items(LIST_ID, item_ids=["x"], actor_id=ACTOR), "UUID"),
-        (lambda l: l.list_items(LIST_ID, limit=501), "limit"),
-        (lambda l: l.list_items(LIST_ID, offset=-1), "offset"),
+        (lambda lists: lists.create(dict(NAMED_LIST, slug="VIP"), actor_id=ACTOR), "slug"),
+        (lambda lists: lists.create(dict(NAMED_LIST, slug="1ab"), actor_id=ACTOR), "slug"),
+        (
+            lambda lists: lists.create(dict(NAMED_LIST, valueKind="iban"), actor_id=ACTOR),
+            "valueKind",
+        ),
+        (lambda lists: lists.create(dict(NAMED_LIST, label="x" * 121), actor_id=ACTOR), "label"),
+        (
+            lambda lists: lists.create(dict(NAMED_LIST, merchantId="m"), actor_id=ACTOR),
+            "merchantId",
+        ),
+        (lambda lists: lists.update(LIST_ID, {}, actor_id=ACTOR), "label"),
+        (lambda lists: lists.update(LIST_ID, {"valueKind": "ip"}, actor_id=ACTOR), "valueKind"),
+        (lambda lists: lists.update("not-a-uuid", {"label": "A"}, actor_id=ACTOR), "UUID"),
+        (lambda lists: lists.add_items(LIST_ID, [], actor_id=ACTOR), "1 to 5000"),
+        (
+            lambda lists: lists.add_items(
+                LIST_ID, [{"value": str(i)} for i in range(5001)], actor_id=ACTOR
+            ),
+            "1 to 5000",
+        ),
+        (
+            lambda lists: lists.add_items(
+                LIST_ID, [{"value": "x", "note": "n" * 201}], actor_id=ACTOR
+            ),
+            "note",
+        ),
+        (
+            lambda lists: lists.add_items(
+                LIST_ID, [{"value": "x", "expiresAt": "soon"}], actor_id=ACTOR
+            ),
+            "expiresAt",
+        ),
+        (
+            lambda lists: lists.add_items(
+                LIST_ID, [{"value": "x", "merchantId": "m"}], actor_id=ACTOR
+            ),
+            "merchantId",
+        ),
+        (lambda lists: lists.remove_items(LIST_ID, actor_id=ACTOR), "1 to 5000"),
+        (lambda lists: lists.remove_items(LIST_ID, item_ids=["x"], actor_id=ACTOR), "UUID"),
+        (lambda lists: lists.list_items(LIST_ID, limit=501), "limit"),
+        (lambda lists: lists.list_items(LIST_ID, offset=-1), "offset"),
     ],
 )
 def test_the_contract_is_validated_locally(client_factory, call, match):
