@@ -486,6 +486,7 @@ if is_identity_device_shared(links):
 - No personal data comes back: status, decision, risk level and the achieved assurance per domain (`KycAssuranceDomain`). `kyc_assurance_meets(achieved, required)` compares on the ladder `NONE` / `NOT_PERFORMED` < `LOW` < `SUBSTANTIAL` < `HIGH`.
 - `KycEvents` lists the `kyc.*`, `kyb.*`, `screening.*` and monitoring events. A rescreen or a screening match on an approved session must revoke access.
 - Identity answers are signals (`riskFlags`, `reasonCodes`, probabilities, `identitySnapshot`), not an allow / review / block verdict; that is the fraud decision.
+- `identity().analyze_sync()` / `analyze()` send a replay-protection `requestNonce` (`request_nonce=`, 1-200 characters); the SDK generates one per call when you give none (the server refuses a synchronous analysis without it, `identity.analysis.nonce_required`). A repeated attempt of the same call carries the same nonce and gets the stored result; a nonce reused with a different body is refused (`identity.analysis.nonce_reuse`).
 
 ### Agents calling your API or MCP tools
 
@@ -495,7 +496,7 @@ When an AI agent calls your API or a tool of your own MCP server there is no bro
 # Once: the customer allows an agent to pay up to TRY 500 per payment, TRY 2,000 in total.
 mandate = client.identity().agent_mandates.create(
     subject={"type": "account", "id": "customer-42"},  # your customer id, stored as a keyed hash
-    agent={"issuerId": "agent.example", "actorId": "assistant-01"},
+    agent={"issuerId": "agent.example"},  # the publisher's agent
     limits={"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY"},
     valid_until="2027-01-08T00:00:00Z",
 )
@@ -616,10 +617,19 @@ client.identity().agent_confirmation_keys.register(
 )
 
 # 2. A hold that needs the user's confirmation: a single-use challenge (5 minutes).
-challenge = client.identity().agents.create_reservation_confirmation_challenge(reservation_id)
+#    recipient_display is optional: the recipient as you show it, masked by you (at most 6 digits).
+from lunixi.identity import verify_confirmation_challenge
 
-# 3. Your page runs the passkey prompt (navigator.credentials.get) with challenge["challenge"]
-#    and posts the assertion back (rawId, clientDataJSON, authenticatorData, signature; base64url).
+challenge = client.identity().agents.create_reservation_confirmation_challenge(
+    reservation_id, recipient_display="TR** **** **** **** **** **26"
+)
+if not verify_confirmation_challenge(challenge) or challenge["context"]["reservationId"] != reservation_id:
+    raise RuntimeError("unexpected challenge")
+
+# 3. Your page FIRST shows challenge["statement"] exactly as returned
+#    (action, amount, currency, recipient, agentPublisher), THEN runs the passkey prompt
+#    (navigator.credentials.get) with challenge["challenge"] and posts the assertion back
+#    (rawId, clientDataJSON, authenticatorData, signature; base64url).
 
 # 4. Confirm the hold with the assertion BEFORE your tool runs. The hold stays open.
 agents = client.identity().agents
@@ -645,12 +655,43 @@ else:
                               idempotency_key="transfer-001-commit")
 ```
 
-- The challenge is bound to the hold (amount, currency, action and arguments digest). `confirm_reservation()` answers `confirmed` (`userConfirmed: True`; a hold confirmed before answers `confirmed` with `applied: False`), `confirmation_invalid` with `confirmationReason` (see `IDENTITY_AGENT_CONFIRMATION_REASON_CODES`), `reservation_expired`, `reservation_committed` or `reservation_released`; the hold stays open and can still be released (the amount comes back). Every step answer (confirm, commit, release) carries `userConfirmed`.
+- The challenge is derived from the hold: `challenge = base64url(SHA-256(serverNonce bytes || contextDigest bytes))`, `contextDigest` = SHA-256 of the canonical JSON of `context` (mandate, hold, action, amount, currency, recipient hash, arguments digest, agent publisher, agent key, expiry). `verify_confirmation_challenge(answer)` recomputes both and compares them in constant time; compare `context` with your own call as well. `statement` carries `recipient` only when you sent `recipient_display` (not stored by Lunixi); a display with more than 6 digits is refused before sending.
+- `confirm_reservation()` answers `confirmed` (`userConfirmed: True`; a hold confirmed before answers `confirmed` with `applied: False`), `confirmation_invalid` with `confirmationReason` (see `IDENTITY_AGENT_CONFIRMATION_REASON_CODES`), `reservation_expired`, `reservation_committed` or `reservation_released`; the hold stays open and can still be released (the amount comes back). Every step answer (confirm, commit, release) carries `userConfirmed`.
 - A commit of a hold that asks for confirmation and was not confirmed answers `confirmation_required` and the hold stays open; `commit_reservation()` also still accepts `confirmation` directly (verified at commit, after your tool ran). A one-step debit (`consume`) of such a mandate is refused with `confirmation_required`. `agent.mandate.userConfirmed` in the verification evidence is true when the mandate itself was confirmed with a passkey.
 - A mandate can be confirmed when it is created: `agent_mandates.create_confirmation_challenge(body)` with the exact body you are about to send, then `agent_mandates.create({**body, "confirmation": ...})`. A confirmation that is not accepted raises `ApiError` 400 `IdentityAgentErrorCode.MANDATE_CONFIRMATION_INVALID`. The mandate then reads `userConfirmation: {"method": "passkey", "confirmed": True, "confirmedAt": ..., "credentialIdHash": ...}`.
 - `agent_confirmation_keys.list(subject=..., status=..., limit=..., cursor=...)` (the customer id travels in the body) and `revoke(key_id)`. Lunixi does not check attestation.
 - `agent_mandates.list_reservations(mandate_id, status=..., limit=..., cursor=...)` lists the holds of a mandate with their state.
-- A mandate limited to one agent actor (`agent.actorId`) refuses a call that does not present that actor (`agent_mismatch`). After a customer's data is erased, a mandate's `subject.hash` is `None` and `subjectErasedAt` is set.
+- A mandate is granted to the publisher's agent (`agent.issuerId`); `agent.actorId` is not accepted on creation (refused before sending; the server refuses it too). A mandate created earlier with an actor still shows `agent.actorId` and refuses a call that does not present that actor (`agent_mismatch`). After a customer's data is erased, a mandate's `subject.hash` is `None` and `subjectErasedAt` is set.
+
+#### Integrity, binding on commit and transaction receipts
+
+A mandate can ask that the agent's signature covers the request body: the mandate is then neither debited nor held for an agent call whose body is not bound to the signature (mandate reason `body_not_bound`). `requireBodyBound` on an action overrides the mandate's value.
+
+```python
+identity = client.identity()
+identity.agent_mandates.create({
+    "subject": {"type": "account", "id": "customer-001"},
+    "agent": {"issuerId": "agent.example"},
+    "limits": {"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY"},
+    "validUntil": "2027-01-08T00:00:00Z",
+    "integrity": {"requireBodyBound": True},
+    "actions": [{"code": "transfer.fast"}, {"code": "account.balance_read", "requireBodyBound": False}],
+})
+
+# Commit: what you send is compared with the hold the user confirmed.
+step = identity.agents.commit_reservation(
+    reservation_id, amount="12500", arguments_digest=digest, idempotency_key="transfer-001-commit",
+    currency="TRY", action="transfer.fast", recipient_ref="beneficiary-42", agent_key_id="agent-key-2026-01",
+)
+# step["outcome"]: committed, or currency_mismatch | action_mismatch | recipient_mismatch | agent_key_mismatch
+
+receipt = identity.agents.get_reservation_receipt(reservation_id)
+# reservationId, mandateId, receipt, receiptDigest, signingAlg, verifiable, receiptJws?, signingKid?, createdAt
+```
+
+- Commit binding fields are optional and checked only when sent; `recipientRef` is hashed by the server and never stored. A mismatch leaves the hold open.
+- The `strict` agent policy denies a money movement or commitment by a verified agent whose signature does not cover the body (`body_not_bound`).
+- The receipt holds the agent verification, the hold, the user's confirmation and the commit time, never a raw signature, recipient or credential; `receiptJws` only when `verifiable` is true. A hold that is not found raises `ApiError` 404 `RESERVATION_NOT_FOUND`; one without a receipt `IdentityAgentErrorCode.RECEIPT_NOT_FOUND`.
 
 #### Agent policy and verification records
 
@@ -663,7 +704,235 @@ page = agents.list_verifications(recommendation="deny", created_from="2026-12-01
 record = agents.get_verification(page.items[0]["verificationId"])
 ```
 
-`list_verifications()` filters: `classification`, `mandate_id`, `action`, `recommendation`, `created_from`, `created_to` (inclusive), `limit` (1-100), `cursor`. A record holds ids, the classification, reason codes and the mandate, hold and recommendation outcomes, never signature headers or customer references. A record that is not yours raises `ApiError` 404 `IdentityAgentErrorCode.VERIFICATION_NOT_FOUND`.
+`list_verifications()` filters: `classification`, `mandate_id`, `action`, `recommendation`, `session_id`, `created_from`, `created_to` (inclusive), `limit` (1-100), `cursor`. A record holds ids, the classification, reason codes and the mandate, hold and recommendation outcomes, never signature headers or customer references. A record that is not yours raises `ApiError` 404 `IdentityAgentErrorCode.VERIFICATION_NOT_FOUND`.
+
+#### Agent sessions
+
+An agent can log in to your site with the customer's mandate instead of the customer's password. `agents.open_session()` verifies the agent's signature of its login request, debits one `auth.login` from the mandate and opens a short-lived session bound to the mandate, the customer and the agent (publisher and signing key). The mandate must be of action catalog version 2 and allow `auth.login` (`auth.token_refresh` for refresh); mandates created before version 2 answer `catalog_version_unsupported`. At most 10 sessions are open per mandate (`session_limit`). Whether to let the agent in is your decision: the answer is evidence.
+
+```python
+agents = client.identity().agents
+
+# 1. Login: the agent signed its request to your login endpoint.
+opening = agents.open_session(
+    agent_proof={"httpSignature": {
+        "signature": signature, "signatureInput": signature_input, "signatureAgent": signature_agent,
+        "method": "POST", "authority": "shop.example.com", "path": "/agent/login",
+    }},
+    surface="api",
+    mandate_id="3b2e8f4a-1c5d-4e7f-9a0b-c1d2e3f4a5b6",  # a mandate that allows auth.login
+    subject_ref="customer-42",
+    idempotency_key="login-customer-42-0001",
+    ttl_seconds=900,  # 60-86400, never past the mandate's validity
+    idle_timeout_seconds=300,  # 60-3600
+)
+session = opening["session"]
+if session.get("opened") is not True:
+    return refuse_login(session.get("reason"))  # session_limit, catalog_version_unsupported, agent_not_verified, ...
+# The token (ags_...) is returned ONCE. It stays on the server side: keep the
+# session in your server-side store and hand the token to the agent only in the
+# body of your login response. Never log it, never put it in a URL.
+session_store.save("customer-42", {"sessionId": session["id"], "expiresAt": session["expiresAt"]})
+respond_to_agent({"sessionToken": session["token"], "expiresAt": session["expiresAt"]})
+
+# 2. Every agent call: the agent presents the token; verify it with the call's signature.
+evidence = agents.verify(
+    agent_proof={"httpSignature": call_signature},
+    idempotency_key="balance-customer-42-0007",
+    surface="api",
+    mandate_id="3b2e8f4a-1c5d-4e7f-9a0b-c1d2e3f4a5b6",
+    subject_ref="customer-42",
+    action="account.balance_read",
+    consume=True,
+    session_token=presented_token,
+)
+checked = evidence.get("session") or {}
+if checked.get("status") != "active" or checked.get("binding") != "matched":
+    return refuse_call()  # ended, expired, not_found, or another agent holds the token
+# (Without a mandate check: agents.introspect_session(session_token=..., agent_proof=...) answers the same session state.)
+
+# 3. Logout.
+agents.end_session(session["id"], end_reason="logout")
+```
+
+- `introspect_session(session_token=..., agent_proof=...)` answers `session` (`status` `active` | `ended` | `expired` | `not_found`, `id`, `mandateId`, `expiresAt`, `idleExpiresAt`, `endReason`?, `binding`?). `binding` (`matched`, `issuer_mismatch`, `key_mismatch`, `proof_failed`, `proof_missing`) is present only with `agent_proof`. An unknown token and another merchant's token both answer `not_found`. A valid use renews the idle timeout.
+- `verify()` with `session_token` neither debits nor holds the mandate unless the session is active and was opened by the agent that signed the call (`skippedReason` `session_not_active` / `session_binding_mismatch`).
+- `refresh_session(session_id, idempotency_key=..., ttl_seconds=...)` extends an active session (the token does not change); `refreshed: False` with `reason` is an answer, not an exception. `end_session(session_id, end_reason=...)` is idempotent (`ended: False` when already over); `end_reason` is `logout` (default) or `ended_by_merchant`. Revoking the mandate ends its sessions.
+- `agent_mandates.list_sessions(mandate_id, status=..., limit=..., cursor=...)` lists the sessions of a mandate, newest first; a session view never carries the token. A session that is not found raises `ApiError` 404 `IdentityAgentErrorCode.SESSION_NOT_FOUND`.
+- A malformed `session_token` is refused before sending with a `ConfigurationError` naming the field, never the value.
+
+Constants (`lunixi.identity`): `IDENTITY_AGENT_SESSION_STATUSES`, `IDENTITY_AGENT_SESSION_LOOKUP_STATUSES`, `IDENTITY_AGENT_SESSION_END_REASONS`, `IDENTITY_AGENT_SESSION_REQUESTED_END_REASONS`, `IDENTITY_AGENT_SESSION_BINDINGS`; the `auth` family (`auth.login`, `auth.token_refresh`, `auth.logout`, `auth.signup`, `auth.password_reset`, `auth.session_list`) and the nature `access` are in action catalog version 2 (`IDENTITY_AGENT_ACTION_CATALOG_VERSION`).
+
+#### One customer's mandates (`agent_mandates.search`)
+
+`agent_mandates.search(subject_ref=..., status=..., issuer_id=..., limit=..., cursor=...)`
+lists every mandate one customer granted (delegated mandates of the same customer
+included), newest first, in the same page shape as `list`. The customer id travels in
+the request body, never in a URL, and Lunixi does not store it.
+
+```python
+page = client.identity().agent_mandates.search(subject_ref="customer-001", status="active", limit=50)
+for mandate in page.items:
+    print(mandate["id"], mandate["agent"]["issuerId"])
+# next page: the same request with cursor=page.next_cursor while page.has_more
+```
+
+#### Revoking all mandates and the emergency stop
+
+`agent_mandates.revoke_all` revokes every mandate of one customer (`subjectRef`,
+your customer id, hashed by the server and never stored) or of one agent
+publisher (`issuerId`); send exactly one (refused with `ConfigurationError` before sending
+otherwise). Each mandate is revoked like a single revoke: its open holds are
+released (`releaseReason` `mandate_revoked`), its agent sessions end and its
+delegated mandates are revoked too. One call handles at most 500 mandates:
+repeat the same request while `hasMore` is true.
+
+```python
+while True:
+    result = client.identity().agent_mandates.revoke_all({"issuerId": "agent.example", "reason": "publisher_incident"})
+    if not result["hasMore"]:
+        break
+# selector, mandatesRevoked, alreadyRevoked, reservationsReleased, sessionsEnded, processed, hasMore, batchLimit
+```
+
+The emergency stop suspends every agent operation of your account at once:
+
+```python
+client.identity().agents.set_emergency_stop({"suspended": True, "reason": "suspected agent abuse"})
+stop = client.identity().agents.get_emergency_stop()   # suspended, version, changedBy, changedAt, reason, history
+client.identity().agents.set_emergency_stop({"suspended": False})
+```
+
+- While it is on, no agent debit, hold, confirmation, commit, session open or
+  session refresh happens: the reason is `agent_operations_suspended` (mandate
+  reason, hold step outcome, `skippedReason` of verify). If you chose an agent
+  policy, every preset recommends `deny` with that code alone.
+- What keeps working: verify still returns evidence about who the agent is;
+  ending sessions, revoking mandates and releasing holds.
+- `reason` (at most 256 characters) is required when turning the stop on.
+  Setting the current state again changes nothing (`changed` false).
+
+#### Delegation chain
+
+A mandate created with `delegation` (`allowed` True, `maxDepth`) lets its
+agent hand part of it to another publisher's agent. You call
+`agent_mandates.create_delegation` on behalf of the delegating agent:
+
+```python
+parent = client.identity().agent_mandates.create({
+    "subject": {"type": "account", "id": "customer-001"},
+    "agent": {"issuerId": "agent.example"},
+    "limits": {"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY"},
+    "validUntil": "2027-01-08T00:00:00Z",
+    "delegation": {"allowed": True, "maxDepth": 1},
+})
+
+child = client.identity().agent_mandates.create_delegation(parent["id"], {
+    "subject": {"type": "account", "id": "customer-001"},
+    "agent": {"issuerId": "booking-helper.example"},
+    "limits": {"perTransactionMax": "10000", "totalMax": "30000", "currency": "TRY"},
+    "validUntil": "2026-12-31T00:00:00Z",
+    "agentProof": {"httpSignature": http_signature},   # the DELEGATING agent's signature, as for verify
+    "idempotencyKey": "delegate-0001",
+})
+chain = client.identity().agent_mandates.get_chain(child["id"])   # mandateId, depth, ancestors, children, childrenHasMore
+children = client.identity().agent_mandates.list({"parentMandateId": parent["id"]})
+```
+
+Rules (checked by the server; `delegation` and the required fields also before sending):
+
+- `maxDepth` is 1-3 and required with `allowed` True (not sent with False);
+  it is the deepest the chain may go, the root being depth 0.
+- The delegating agent's proof is verified like verify (replay-protected) and
+  must be the parent's publisher; the child's publisher (`agent.issuerId`) must
+  be another publisher, registered and active at your account.
+- The child fits inside the parent: same customer and currency, a subset of
+  the scope, every limit at most the parent's, validity inside the parent's.
+  What you leave out is inherited; `confirmation` is not accepted.
+- Every use of the child also counts against every ancestor; revoking a
+  mandate revokes its delegated mandates.
+- A broken rule raises `ApiError` 400 `identity.agent_mandate.delegation_refused`
+  with `details.field` and `details.reason`
+  (`IDENTITY_AGENT_DELEGATION_REFUSAL_REASONS`). The same `idempotencyKey` and
+  body return the first child (`replayed` True).
+
+A refusal by an ancestor names it in `refusedByMandateId`; new reasons are
+`parent_not_active` (an ancestor is revoked, expired, exhausted or not yet
+valid) and `issuer_inactive` (the publisher of the mandate or of an ancestor is
+inactive at your account).
+
+#### No-money mandates
+
+A mandate for actions that carry no amount (data reads, access, settings) can
+leave out the money limits:
+
+```python
+client.identity().agent_mandates.create({
+    "subject": {"type": "account", "id": "customer-001"},
+    "agent": {"issuerId": "agent.example"},
+    "limits": {"maxCount": 100},                 # or no limits at all
+    "actions": [{"code": "account.balance_read"}, {"code": "account.transactions_read"}],
+    "validUntil": "2027-01-08T00:00:00Z",
+})
+```
+
+`actions` must then list catalog actions only (no `custom:` code) and
+`confirmationAbove` / `velocity[].maxAmount` cannot be given; the server
+decides whether each action carries no amount. Such a mandate refuses every
+use with an amount (`amount_not_allowed`) and reads back
+`limits.perTransactionMax`, `totalMax` and `currency` as None.
+
+#### Agent history and trust layers
+
+Verify can add two answer blocks with `include`:
+
+```python
+evidence = client.identity().agents.verify({**request, "include": ["trust", "agentHistory"]})
+# evidence["trust"]: publisher (verified | unverified | failed), session, bodyBound, userConfirmed, history
+# evidence["agentHistory"]: issuerId, firstSeenAt, lastSeenAt, last24h, last30d, windowCapped (or None)
+detail = client.identity().agents.get_issuer_history("agent.example", key_id="agent-key-2026-01")
+# + mandateRefusals, invalidConfirmations, sessionsEnded (by reason, 24 hours and 30 days), computedAt
+```
+
+- Verified is not the same as trusted: `publisher` `verified` says the
+  publisher's signature checked out, nothing more. Each layer is a separate
+  fact and they are never combined into a score or a verdict.
+- History is facts, not a score: counts and timestamps at your account (the
+  current call excluded), at most the newest 10,000 verifications of 30 days
+  (`windowCapped`). No customer data. A publisher not registered for your
+  account raises `ApiError` 404 `identity.agent_history.issuer_not_found`.
+- Without `include` the answer is unchanged.
+
+#### Agent endpoint domains and the publisher directory
+
+The host names of your MCP / API servers are accepted as the `@authority` of an
+agent signature, besides the origins of your identity SDK keys:
+
+```python
+client.identity().agents.add_endpoint_domain({"domain": "mcp.shop.example"})   # added, domain
+domains = client.identity().agents.list_endpoint_domains()                   # items, maxItems
+client.identity().agents.remove_endpoint_domain(domains["items"][0]["id"])
+```
+
+A domain is a host name with an optional port; no scheme, path, wildcard or IP
+address (refused before sending). At most 50 per account (409
+`identity.agent_endpoint_domain.limit_reached`); adding a registered domain
+answers `added` False. Passkey origins are not affected.
+
+Lunixi keeps a shared directory of known agent publishers. Enabling an entry
+registers that publisher for your account without manual setup:
+
+```python
+directory = client.identity().agents.list_publisher_directory()          # items: directoryId, displayName, issuerId, status, enabled, …
+client.identity().agents.enable_publisher_directory_entry("example-agent")   # changed, entry
+client.identity().agents.disable_publisher_directory_entry("example-agent")  # changed, directoryId
+```
+
+Enabling a suspended entry raises 409
+`identity.agent_publisher_directory.entry_suspended`; a publisher you
+registered manually 409 `identity.agent_publisher_directory.issuer_conflict`.
+A suspended entry makes the publisher inactive for every account that enabled
+it (mandates then refuse with `issuer_inactive`).
 
 ## Marketplace (sub-dealers)
 

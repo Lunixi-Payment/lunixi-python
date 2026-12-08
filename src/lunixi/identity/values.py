@@ -20,7 +20,16 @@ __all__ = [
     "IDENTITY_AGENT_VERIFY_CONTEXT_FIELDS",
     "IDENTITY_AGENT_HTTP_SIGNATURE_FIELDS",
     "IDENTITY_AGENT_MANDATE_CREATE_FIELDS",
+    "IDENTITY_AGENT_MANDATE_ACTION_FIELDS",
+    "IDENTITY_AGENT_MANDATE_INTEGRITY_FIELDS",
     "IDENTITY_AGENT_RESERVATION_COMMIT_FIELDS",
+    "IDENTITY_AGENT_RESERVATION_CHALLENGE_FIELDS",
+    "IDENTITY_AGENT_RECIPIENT_DISPLAY_MAX_LENGTH",
+    "IDENTITY_AGENT_RECIPIENT_DISPLAY_MAX_DIGITS",
+    "IDENTITY_AGENT_CONFIRMATION_CONTEXT_FIELDS",
+    "IDENTITY_AGENT_CONFIRMATION_CONTEXT_TYPE",
+    "IDENTITY_AGENT_CONFIRMATION_CONTEXT_VERSION",
+    "IDENTITY_AGENT_CONFIRMATION_STATEMENT_FIELDS",
     "IDENTITY_AGENT_RESERVATION_CONFIRM_FIELDS",
     "IDENTITY_AGENT_RESERVATION_RELEASE_FIELDS",
     "IDENTITY_AGENT_CONFIRMATION_FIELDS",
@@ -47,8 +56,43 @@ __all__ = [
     "IDENTITY_AGENT_RECOMMENDATION_DECISIONS",
     "IDENTITY_AGENT_RECOMMENDATION_REASON_CODES",
     "IDENTITY_AGENT_POLICY_PRESETS",
+    "IDENTITY_AGENT_SESSION_OPEN_FIELDS",
+    "IDENTITY_AGENT_SESSION_OPEN_CONTEXT_FIELDS",
+    "IDENTITY_AGENT_SESSION_INTROSPECT_FIELDS",
+    "IDENTITY_AGENT_SESSION_REFRESH_FIELDS",
+    "IDENTITY_AGENT_SESSION_END_FIELDS",
+    "IDENTITY_AGENT_SESSION_STATUSES",
+    "IDENTITY_AGENT_SESSION_LOOKUP_STATUSES",
+    "IDENTITY_AGENT_SESSION_END_REASONS",
+    "IDENTITY_AGENT_SESSION_REQUESTED_END_REASONS",
+    "IDENTITY_AGENT_SESSION_BINDINGS",
     "IDENTITY_AGENT_CONTENT_DIGEST_ALGORITHMS",
     "IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES",
+    "IDENTITY_AGENT_VERIFY_INCLUDE_VALUES",
+    "IDENTITY_AGENT_TRUST_FIELDS",
+    "IDENTITY_AGENT_TRUST_PUBLISHER_STATES",
+    "IDENTITY_AGENT_TRUST_SESSION_STATUSES",
+    "IDENTITY_AGENT_HISTORY_FIELDS",
+    "IDENTITY_AGENT_ISSUER_HISTORY_FIELDS",
+    "IDENTITY_AGENT_MANDATE_LIMITS_FIELDS",
+    "IDENTITY_AGENT_MANDATE_DELEGATION_FIELDS",
+    "IDENTITY_AGENT_DELEGATION_MIN_DEPTH",
+    "IDENTITY_AGENT_DELEGATION_MAX_DEPTH",
+    "IDENTITY_AGENT_DELEGATION_CREATE_FIELDS",
+    "IDENTITY_AGENT_DELEGATION_REFUSAL_REASONS",
+    "IDENTITY_AGENT_MANDATE_CHAIN_LINK_FIELDS",
+    "IDENTITY_AGENT_REVOKE_ALL_FIELDS",
+    "IDENTITY_AGENT_MANDATE_SEARCH_FIELDS",
+    "IDENTITY_AGENT_REVOKE_ALL_SELECTORS",
+    "IDENTITY_AGENT_REVOKE_ALL_RESULT_FIELDS",
+    "IDENTITY_AGENT_REVOKE_ALL_BATCH_LIMIT",
+    "IDENTITY_AGENT_EMERGENCY_STOP_FIELDS",
+    "IDENTITY_AGENT_ENDPOINT_DOMAIN_FIELDS",
+    "IDENTITY_AGENT_ENDPOINT_DOMAIN_MAX",
+    "IDENTITY_AGENT_ENDPOINT_DOMAIN_REJECTIONS",
+    "IDENTITY_AGENT_PUBLISHER_DIRECTORY_STATUSES",
+    "IDENTITY_AGENT_PUBLISHER_DIRECTORY_ENTRY_FIELDS",
+    "IDENTITY_AGENT_RESERVATION_RELEASE_REASONS",
     "IdentityAgentErrorCode",
     "IDENTITY_ROUTES",
     "is_identity_device_shared",
@@ -61,6 +105,8 @@ _MANDATES = "/api/v1/identity/agent-mandates"
 _CONFIRMATION_KEYS = "/api/v1/identity/agent-confirmation-keys"
 
 #: Body of ``analyze`` / ``analyze_sync``; the nested objects are forwarded as given.
+#: ``requestNonce`` is the replay-protection nonce (1-200 characters); the SDK
+#: generates one per call when you give none.
 IDENTITY_ANALYZE_FIELDS = (
     "subjectType",
     "subjectId",
@@ -73,6 +119,7 @@ IDENTITY_ANALYZE_FIELDS = (
     "account",
     "metadata",
     "paymentId",
+    "requestNonce",
 )
 
 #: Body of ``agents.verify``. The idempotency key travels in the body
@@ -91,6 +138,61 @@ IDENTITY_AGENT_VERIFY_FIELDS = (
     "reserveTtlSeconds",
     "action",
     "argumentsDigest",
+    "sessionToken",
+    "include",
+)
+
+#: ``include`` of ``agents.verify``: optional answer blocks. ``trust`` names the trust
+#: layers separately; ``agentHistory`` gives facts about the agent publisher at your
+#: account. Without ``include`` the answer is unchanged.
+IDENTITY_AGENT_VERIFY_INCLUDE_VALUES = ("trust", "agentHistory")
+
+#: ``trust`` of ``agents.verify`` (with ``include=["trust"]``). The layers are never
+#: combined into a score or a verdict: "verified" means the publisher's signature
+#: checked out, not that the agent is trustworthy.
+IDENTITY_AGENT_TRUST_FIELDS = ("publisher", "session", "bodyBound", "userConfirmed", "history")
+
+#: ``trust.publisher``: the publisher signature verified, was not verified, or failed.
+IDENTITY_AGENT_TRUST_PUBLISHER_STATES = ("verified", "unverified", "failed")
+
+#: ``trust.session.status``: a session lookup status, ``not_presented`` (no
+#: ``sessionToken`` sent) or, when opening a session, ``active`` / ``not_opened``.
+IDENTITY_AGENT_TRUST_SESSION_STATUSES = (
+    "active",
+    "ended",
+    "expired",
+    "not_found",
+    "not_presented",
+    "not_opened",
+)
+
+#: ``agentHistory`` of ``agents.verify`` (with ``include=["agentHistory"]``): facts
+#: about the agent publisher at your account, this call excluded. Numbers and
+#: timestamps only, no score; ``None`` when the publisher is not known.
+IDENTITY_AGENT_HISTORY_FIELDS = (
+    "issuerId",
+    "firstSeenAt",
+    "lastSeenAt",
+    "last24h",
+    "last30d",
+    "windowCapped",
+)
+
+#: Answer of ``agents.get_issuer_history``: the ``agentHistory`` members plus the signing
+#: key filter, mandate refusals by reason, invalid confirmations and ended sessions by
+#: end reason (each for the last 24 hours and 30 days).
+IDENTITY_AGENT_ISSUER_HISTORY_FIELDS = (
+    "issuerId",
+    "firstSeenAt",
+    "lastSeenAt",
+    "last24h",
+    "last30d",
+    "windowCapped",
+    "keyId",
+    "mandateRefusals",
+    "invalidConfirmations",
+    "sessionsEnded",
+    "computedAt",
 )
 
 #: ``context`` of ``agents.verify``.
@@ -134,15 +236,223 @@ IDENTITY_AGENT_MANDATE_CREATE_FIELDS = (
     "audience",
     "velocity",
     "confirmationAbove",
+    "integrity",
+    "delegation",
     "confirmation",
 )
 
+#: ``limits`` of a mandate. ``perTransactionMax``, ``totalMax`` and ``currency`` go
+#: together; all three (or ``limits`` itself) may be left out only when ``actions``
+#: lists catalog actions that carry no amount alone: a no-money mandate, which refuses
+#: every use with an amount (``amount_not_allowed``) and reads back the three as None.
+IDENTITY_AGENT_MANDATE_LIMITS_FIELDS = ("perTransactionMax", "totalMax", "currency", "maxCount")
+
+#: ``delegation`` of a mandate. With ``allowed: True`` the mandate's agent may let another
+#: publisher's agent act under a narrower delegated mandate
+#: (``agent_mandates.create_delegation``); ``maxDepth`` (1-3, required then) is the
+#: deepest the chain may go (the root is depth 0).
+IDENTITY_AGENT_MANDATE_DELEGATION_FIELDS = ("allowed", "maxDepth")
+
+#: ``delegation.maxDepth``: smallest value.
+IDENTITY_AGENT_DELEGATION_MIN_DEPTH = 1
+
+#: ``delegation.maxDepth``: largest value.
+IDENTITY_AGENT_DELEGATION_MAX_DEPTH = 3
+
+#: Body of ``agent_mandates.create_delegation``: the create fields without
+#: ``confirmation``, plus the delegating agent's ``agentProof`` and an
+#: ``idempotencyKey`` (both required).
+IDENTITY_AGENT_DELEGATION_CREATE_FIELDS = (
+    "subject",
+    "agent",
+    "limits",
+    "scope",
+    "validFrom",
+    "validUntil",
+    "actions",
+    "tools",
+    "audience",
+    "velocity",
+    "confirmationAbove",
+    "integrity",
+    "delegation",
+    "agentProof",
+    "idempotencyKey",
+)
+
+#: ``details.reason`` of HTTP 400 ``identity.agent_mandate.delegation_refused``
+#: (``details.field`` names the body field).
+IDENTITY_AGENT_DELEGATION_REFUSAL_REASONS = (
+    "not_subset",
+    "exceeds_parent",
+    "looser_than_parent",
+    "currency_mismatch",
+    "before_parent",
+    "after_parent",
+    "differs_from_parent",
+    "not_allowed",
+    "exceeds_max_depth",
+    "same_issuer",
+    "subject_mismatch",
+    "parent_not_active",
+    "agent_operations_suspended",
+    "issuer_inactive",
+    "issuer_not_registered",
+    "issuer_mismatch",
+    "not_supported",
+)
+
+#: Members of one link of ``agent_mandates.get_chain`` (``ancestors``, ``children``).
+IDENTITY_AGENT_MANDATE_CHAIN_LINK_FIELDS = (
+    "id",
+    "depth",
+    "status",
+    "agentIssuerId",
+    "delegatedByIssuerId",
+    "validUntil",
+)
+
+#: Body of ``agent_mandates.revoke_all``: exactly one of ``subjectRef`` or ``issuerId``,
+#: plus an optional ``reason``.
+IDENTITY_AGENT_REVOKE_ALL_FIELDS = ("subjectRef", "issuerId", "reason")
+
+#: Body of ``agent_mandates.search``: ``subjectRef`` (required; your customer id, sent in
+#: the body and never in a URL), ``status``, ``issuerId``, ``limit``, ``cursor``.
+IDENTITY_AGENT_MANDATE_SEARCH_FIELDS = ("subjectRef", "status", "issuerId", "limit", "cursor")
+
+#: ``selector`` of the ``agent_mandates.revoke_all`` answer.
+IDENTITY_AGENT_REVOKE_ALL_SELECTORS = ("subject", "issuer")
+
+#: Answer of ``agent_mandates.revoke_all``.
+IDENTITY_AGENT_REVOKE_ALL_RESULT_FIELDS = (
+    "selector",
+    "mandatesRevoked",
+    "alreadyRevoked",
+    "reservationsReleased",
+    "sessionsEnded",
+    "processed",
+    "hasMore",
+    "batchLimit",
+)
+
+#: Most mandates one ``agent_mandates.revoke_all`` call handles; repeat while ``hasMore``.
+IDENTITY_AGENT_REVOKE_ALL_BATCH_LIMIT = 500
+
+#: Body of ``agents.set_emergency_stop``: ``suspended``, ``reason`` (required when
+#: turning the stop on).
+IDENTITY_AGENT_EMERGENCY_STOP_FIELDS = ("suspended", "reason")
+
+#: Body of ``agents.add_endpoint_domain``.
+IDENTITY_AGENT_ENDPOINT_DOMAIN_FIELDS = ("domain",)
+
+#: Most agent endpoint domains one account can register.
+IDENTITY_AGENT_ENDPOINT_DOMAIN_MAX = 50
+
+#: ``details.reason`` of HTTP 400 ``identity.agent_endpoint_domain.invalid_input``.
+IDENTITY_AGENT_ENDPOINT_DOMAIN_REJECTIONS = (
+    "required",
+    "too_long",
+    "scheme_not_allowed",
+    "path_not_allowed",
+    "wildcard_not_allowed",
+    "userinfo_not_allowed",
+    "whitespace_not_allowed",
+    "ip_literal_not_allowed",
+    "invalid_port",
+    "invalid_hostname",
+)
+
+#: ``status`` of a publisher directory entry.
+IDENTITY_AGENT_PUBLISHER_DIRECTORY_STATUSES = ("listed", "suspended")
+
+#: Members of one publisher directory entry.
+IDENTITY_AGENT_PUBLISHER_DIRECTORY_ENTRY_FIELDS = (
+    "directoryId",
+    "displayName",
+    "issuerId",
+    "signatureAgent",
+    "keyDirectoryUrl",
+    "status",
+    "enabled",
+    "issuerStatus",
+    "updatedAt",
+)
+
+#: One entry of a mandate's ``actions``. ``requireBodyBound`` overrides the mandate's
+#: ``integrity.requireBodyBound`` for this action.
+IDENTITY_AGENT_MANDATE_ACTION_FIELDS = (
+    "code",
+    "attributes",
+    "limits",
+    "requiresConfirmation",
+    "requireBodyBound",
+)
+
+#: ``integrity`` of a mandate. With ``requireBodyBound: True`` the mandate is neither
+#: debited nor held for an agent call whose signature does not cover the request body
+#: (reason ``body_not_bound``). Without ``integrity`` the mandate asks for nothing.
+IDENTITY_AGENT_MANDATE_INTEGRITY_FIELDS = ("requireBodyBound",)
+
 #: Body of ``agents.commit_reservation`` (the reservation id is in the path).
+#: ``currency``, ``action``, ``recipientRef`` and ``agentKeyId`` are optional; each one you
+#: send must match the hold (the context the user confirmed), otherwise the hold stays
+#: open and the outcome names the mismatch.
 IDENTITY_AGENT_RESERVATION_COMMIT_FIELDS = (
     "amount",
     "argumentsDigest",
     "idempotencyKey",
     "confirmation",
+    "currency",
+    "action",
+    "recipientRef",
+    "agentKeyId",
+)
+
+#: Body of ``agents.create_reservation_confirmation_challenge`` (optional): the recipient
+#: as you show it to the user, masked by you (1-128 characters, at most 6 digits). It
+#: comes back in ``statement.recipient`` and is not stored.
+IDENTITY_AGENT_RESERVATION_CHALLENGE_FIELDS = ("recipientDisplay",)
+
+#: ``recipientDisplay``: at most this many characters (after trimming).
+IDENTITY_AGENT_RECIPIENT_DISPLAY_MAX_LENGTH = 128
+
+#: ``recipientDisplay``: at most this many digits (an unmasked number is refused).
+IDENTITY_AGENT_RECIPIENT_DISPLAY_MAX_DIGITS = 6
+
+#: ``context`` of a reservation confirmation challenge: what the challenge is derived
+#: from. ``recipientHash`` only when the hold carries a recipient; every other member is
+#: always present (``None`` when the hold has no value). See
+#: :func:`verify_confirmation_challenge`.
+IDENTITY_AGENT_CONFIRMATION_CONTEXT_FIELDS = (
+    "typ",
+    "v",
+    "mandateId",
+    "reservationId",
+    "action",
+    "amount",
+    "currency",
+    "recipientHash",
+    "argumentsDigest",
+    "agentIssuerId",
+    "agentKeyId",
+    "expiresAt",
+)
+
+#: ``context.typ`` of a reservation confirmation challenge.
+IDENTITY_AGENT_CONFIRMATION_CONTEXT_TYPE = "agent_confirmation_context"
+
+#: ``context.v`` the SDK verifies.
+IDENTITY_AGENT_CONFIRMATION_CONTEXT_VERSION = 1
+
+#: ``statement`` of a reservation confirmation challenge: show it to the user exactly as
+#: returned BEFORE the passkey prompt. ``recipient`` only when you sent
+#: ``recipientDisplay``.
+IDENTITY_AGENT_CONFIRMATION_STATEMENT_FIELDS = (
+    "action",
+    "amount",
+    "currency",
+    "recipient",
+    "agentPublisher",
 )
 
 #: Body of ``agents.confirm_reservation`` (the reservation id is in the path): the user's
@@ -151,6 +461,31 @@ IDENTITY_AGENT_RESERVATION_CONFIRM_FIELDS = ("confirmation", "idempotencyKey")
 
 #: Body of ``agents.release_reservation`` (the reservation id is in the path).
 IDENTITY_AGENT_RESERVATION_RELEASE_FIELDS = ("idempotencyKey",)
+
+#: Body of ``agents.open_session``. ``agentProof``, ``surface``, ``mandateId``,
+#: ``subjectRef`` and ``idempotencyKey`` are required.
+IDENTITY_AGENT_SESSION_OPEN_FIELDS = (
+    "agentProof",
+    "surface",
+    "mandateId",
+    "subjectRef",
+    "idempotencyKey",
+    "ttlSeconds",
+    "idleTimeoutSeconds",
+    "context",
+)
+
+#: ``context`` of ``agents.open_session``.
+IDENTITY_AGENT_SESSION_OPEN_CONTEXT_FIELDS = ("toolName",)
+
+#: Body of ``agents.introspect_session``.
+IDENTITY_AGENT_SESSION_INTROSPECT_FIELDS = ("sessionToken", "agentProof")
+
+#: Body of ``agents.refresh_session`` (the session id is in the path).
+IDENTITY_AGENT_SESSION_REFRESH_FIELDS = ("idempotencyKey", "ttlSeconds")
+
+#: Body of ``agents.end_session`` (the session id is in the path).
+IDENTITY_AGENT_SESSION_END_FIELDS = ("endReason",)
 
 #: ``confirmation`` of ``agent_mandates.create`` and ``agents.commit_reservation``: the
 #: passkey assertion your page obtained from the user (``navigator.credentials.get``).
@@ -189,7 +524,7 @@ IDENTITY_AGENT_CONFIRMATION_KEY_PUBLIC_KEY_FIELDS = (
 #: Version of the action catalog the constants below describe. A mandate keeps
 #: the version it was created with (``actionCatalogVersion``); the evidence of
 #: ``agents.verify`` carries the version it was evaluated with.
-IDENTITY_AGENT_ACTION_CATALOG_VERSION = 1
+IDENTITY_AGENT_ACTION_CATALOG_VERSION = 2
 
 #: Product families of the action catalog (the part of an action code before the dot).
 IDENTITY_AGENT_ACTION_FAMILIES = (
@@ -206,9 +541,12 @@ IDENTITY_AGENT_ACTION_FAMILIES = (
     "commercial",
     "profile",
     "support",
+    "auth",
 )
 
-#: Action codes of catalog version 1, ``<family>.<type>``. The list is not
+#: Action codes of catalog version 2, ``<family>.<type>``. Version 2 added the
+#: ``auth`` family (agent sessions); a mandate created with version 1 treats those
+#: codes as outside the catalog and cannot open sessions. The list is not
 #: closed: ``custom:<name>`` (your own action type) and a well-formed code that
 #: is not in the catalog are accepted too; the server then uses the attributes
 #: you give in the mandate, or the most cautious ones.
@@ -283,10 +621,24 @@ IDENTITY_AGENT_ACTIONS = (
     "support.ticket_create",
     "support.dispute_create",
     "support.document_request",
+    "auth.login",
+    "auth.token_refresh",
+    "auth.logout",
+    "auth.signup",
+    "auth.password_reset",
+    "auth.session_list",
 )
 
-#: ``attributes.nature`` of a mandate action that is not in the catalog.
-IDENTITY_AGENT_ACTION_NATURES = ("money_movement", "commitment", "setting_change", "data_read")
+#: ``attributes.nature`` of a mandate action that is not in the catalog. ``access``
+#: (catalog version 2) is the nature of ``auth.login``, ``auth.token_refresh`` and
+#: ``auth.logout``.
+IDENTITY_AGENT_ACTION_NATURES = (
+    "money_movement",
+    "commitment",
+    "setting_change",
+    "data_read",
+    "access",
+)
 
 #: ``attributes.limitForms`` of a mandate action that is not in the catalog.
 IDENTITY_AGENT_ACTION_LIMIT_FORMS = ("amount", "count", "data_scope", "allow_list")
@@ -360,15 +712,29 @@ IDENTITY_AGENT_MANDATE_REASON_CODES = (
     "velocity_amount_limit",
     "velocity_count_limit",
     "confirmation_required",
+    "body_not_bound",
+    "agent_operations_suspended",
+    "issuer_inactive",
+    "parent_not_active",
+    "amount_not_allowed",
 )
 
-#: ``mandateConsumption.skippedReason``: why the mandate was not debited.
+#: ``mandateConsumption.skippedReason`` (and ``mandateReservation.skippedReason``): why
+#: the mandate was not debited or held. ``session_not_active`` and
+#: ``session_binding_mismatch`` answer a verify call with ``sessionToken``;
+#: ``session_limit`` and ``catalog_version_unsupported`` answer
+#: ``agents.open_session`` (also as ``session.reason``).
 IDENTITY_AGENT_CONSUMPTION_SKIP_REASONS = (
     "consume_not_requested",
     "mandate_not_provided",
     "agent_not_verified",
     "subject_ref_missing",
     "replay_unprotected",
+    "session_not_active",
+    "session_binding_mismatch",
+    "session_limit",
+    "catalog_version_unsupported",
+    "agent_operations_suspended",
 )
 
 #: ``outcome`` of ``agents.commit_reservation`` / ``agents.release_reservation``.
@@ -376,6 +742,9 @@ IDENTITY_AGENT_CONSUMPTION_SKIP_REASONS = (
 #: none) and ``confirmation_invalid`` (not accepted; why in ``confirmationReason``) leave
 #: the hold open until it expires. ``confirmed`` answers ``agents.confirm_reservation``: the
 #: confirmation was verified and recorded on the hold, which stays open.
+#: ``currency_mismatch``, ``action_mismatch``, ``recipient_mismatch`` and
+#: ``agent_key_mismatch`` answer a commit that sent that field with another value than the
+#: hold's; the hold stays open.
 IDENTITY_AGENT_RESERVATION_OUTCOMES = (
     "committed",
     "released",
@@ -387,6 +756,22 @@ IDENTITY_AGENT_RESERVATION_OUTCOMES = (
     "confirmation_required",
     "confirmation_invalid",
     "confirmed",
+    "currency_mismatch",
+    "action_mismatch",
+    "recipient_mismatch",
+    "agent_key_mismatch",
+    "agent_operations_suspended",
+    "issuer_inactive",
+    "parent_not_active",
+)
+
+#: ``releaseReason`` of a hold. ``mandate_revoked``: the mandate (or an ancestor) was
+#: revoked, which releases its open holds at once.
+IDENTITY_AGENT_RESERVATION_RELEASE_REASONS = (
+    "requested",
+    "expired",
+    "subject_erased",
+    "mandate_revoked",
 )
 
 #: ``reservationStatus`` of a reservation (an open reservation past its expiry reads
@@ -436,6 +821,44 @@ IDENTITY_AGENT_RECOMMENDATION_REASON_CODES = (
     "mandate_not_provided",
     "mandate_refused",
     "confirmation_required",
+    "session_not_active",
+    "session_binding_mismatch",
+    "body_not_bound",
+    "agent_operations_suspended",
+)
+
+#: Stored status of an agent session (``status`` filter of
+#: ``agent_mandates.list_sessions``). An active session past its expiry or idle
+#: timeout reads ``expired``.
+IDENTITY_AGENT_SESSION_STATUSES = ("active", "ended", "expired")
+
+#: ``session.status`` of ``agents.introspect_session`` and of ``agents.verify`` with
+#: ``sessionToken``: the stored status, or ``not_found`` (an unknown token and another
+#: merchant's token get the same answer).
+IDENTITY_AGENT_SESSION_LOOKUP_STATUSES = ("active", "ended", "expired", "not_found")
+
+#: ``endReason`` of an agent session.
+IDENTITY_AGENT_SESSION_END_REASONS = (
+    "logout",
+    "mandate_revoked",
+    "subject_erased",
+    "expired",
+    "idle_timeout",
+    "ended_by_merchant",
+)
+
+#: ``endReason`` you can send to ``agents.end_session`` (default ``logout``).
+IDENTITY_AGENT_SESSION_REQUESTED_END_REASONS = ("logout", "ended_by_merchant")
+
+#: ``session.binding``: whether the agent that signed this call opened the session.
+#: ``matched`` only for a verified, replay-protected signature of the same publisher and
+#: signing key.
+IDENTITY_AGENT_SESSION_BINDINGS = (
+    "matched",
+    "issuer_mismatch",
+    "key_mismatch",
+    "proof_failed",
+    "proof_missing",
 )
 
 #: The agent policies you choose from in the panel (``agents.get_policy``).
@@ -461,8 +884,8 @@ IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES = (
 class IdentityAgentErrorCode:
     """Error codes of the agent routes (:attr:`~lunixi.errors.ApiError.code`).
 
-    ``MANDATE_NOT_FOUND``, ``RESERVATION_NOT_FOUND``, ``CONFIRMATION_KEY_NOT_FOUND`` and
-    ``VERIFICATION_NOT_FOUND`` answer HTTP 404; the
+    ``MANDATE_NOT_FOUND``, ``RESERVATION_NOT_FOUND``, ``CONFIRMATION_KEY_NOT_FOUND``,
+    ``VERIFICATION_NOT_FOUND`` and ``SESSION_NOT_FOUND`` answer HTTP 404; the
     client raises them as an :class:`~lunixi.errors.ApiError` with
     ``status_code`` 404 and this code (an HTTP 200 envelope with
     ``success: false`` and ``meta.statusCode: 404`` is raised the same way).
@@ -487,6 +910,7 @@ class IdentityAgentErrorCode:
     MANDATE_INVALID_STATUS_FILTER = "identity.agent_mandate.invalid_status_filter"
     RESERVATION_NOT_FOUND = "identity.agent_mandate.reservation_not_found"
     RESERVATION_NOT_OPEN = "identity.agent_mandate.reservation_not_open"
+    RECEIPT_NOT_FOUND = "identity.agent_mandate.receipt_not_found"
     CONFIRMATION_KEY_INVALID_INPUT = "identity.agent_confirmation_key.invalid_input"
     CONFIRMATION_KEY_ALREADY_REGISTERED = "identity.agent_confirmation_key.already_registered"
     CONFIRMATION_KEY_RP_ID_NOT_REGISTERED = "identity.agent_confirmation_key.rp_id_not_registered"
@@ -496,6 +920,26 @@ class IdentityAgentErrorCode:
     VERIFICATION_INVALID_FILTER = "identity.agent_verification.invalid_filter"
     VERIFICATION_INVALID_CURSOR = "identity.agent_verification.invalid_cursor"
     VERIFICATION_NOT_FOUND = "identity.agent_verification.not_found"
+    SESSION_INVALID_INPUT = "identity.agent_session.invalid_input"
+    SESSION_INVALID_PAYLOAD = "identity.agent_session.invalid_payload"
+    SESSION_INVALID_TOKEN = "identity.agent_session.invalid_token"
+    SESSION_NOT_FOUND = "identity.agent_session.not_found"
+    SESSION_UNAVAILABLE = "identity.agent_session.unavailable"
+    SESSION_INVALID_CURSOR = "identity.agent_session.invalid_cursor"
+    SESSION_INVALID_STATUS_FILTER = "identity.agent_session.invalid_status_filter"
+    MANDATE_DELEGATION_REFUSED = "identity.agent_mandate.delegation_refused"
+    POLICY_INVALID_INPUT = "identity.agent_policy.invalid_input"
+    HISTORY_INVALID_INPUT = "identity.agent_history.invalid_input"
+    HISTORY_ISSUER_NOT_FOUND = "identity.agent_history.issuer_not_found"
+    REGISTRY_INVALID_INPUT = "identity.agent_registry.invalid_input"
+    ENDPOINT_DOMAIN_INVALID_INPUT = "identity.agent_endpoint_domain.invalid_input"
+    ENDPOINT_DOMAIN_LIMIT_REACHED = "identity.agent_endpoint_domain.limit_reached"
+    ENDPOINT_DOMAIN_NOT_FOUND = "identity.agent_endpoint_domain.not_found"
+    PUBLISHER_DIRECTORY_INVALID_INPUT = "identity.agent_publisher_directory.invalid_input"
+    PUBLISHER_DIRECTORY_NOT_FOUND = "identity.agent_publisher_directory.not_found"
+    PUBLISHER_DIRECTORY_NOT_ENABLED = "identity.agent_publisher_directory.not_enabled"
+    PUBLISHER_DIRECTORY_ENTRY_SUSPENDED = "identity.agent_publisher_directory.entry_suspended"
+    PUBLISHER_DIRECTORY_ISSUER_CONFLICT = "identity.agent_publisher_directory.issuer_conflict"
 
 
 def _route(method: str, path: str, **extra: Any) -> Mapping[str, Any]:
@@ -532,13 +976,23 @@ IDENTITY_ROUTES = freeze_routes(
                 "reserveTtlSeconds",
                 "action",
                 "argumentsDigest",
+                "sessionToken",
+                "include",
             ],
         ),
         "commitAgentReservation": _route(
             "POST",
             f"{_AGENTS}/reservations/:reservationId/commit",
             required=["idempotencyKey"],
-            optional=["amount", "argumentsDigest", "confirmation"],
+            optional=[
+                "amount",
+                "argumentsDigest",
+                "confirmation",
+                "currency",
+                "action",
+                "recipientRef",
+                "agentKeyId",
+            ],
         ),
         "confirmAgentReservation": _route(
             "POST",
@@ -551,7 +1005,13 @@ IDENTITY_ROUTES = freeze_routes(
             required=["idempotencyKey"],
         ),
         "createAgentReservationConfirmationChallenge": _route(
-            "POST", f"{_AGENTS}/reservations/:reservationId/confirmation-challenge"
+            "POST",
+            f"{_AGENTS}/reservations/:reservationId/confirmation-challenge",
+            optional=["recipientDisplay"],
+            optionalBody=True,
+        ),
+        "getAgentReservationReceipt": _route(
+            "GET", f"{_AGENTS}/reservations/:reservationId/receipt"
         ),
         "listAgentVerifications": _route(
             "GET",
@@ -563,17 +1023,59 @@ IDENTITY_ROUTES = freeze_routes(
                 "mandateId",
                 "action",
                 "recommendation",
+                "sessionId",
                 "createdFrom",
                 "createdTo",
             ],
         ),
         "getAgentVerification": _route("GET", f"{_AGENTS}/verifications/:verificationId"),
         "getAgentPolicy": _route("GET", f"{_AGENTS}/policy"),
+        "getAgentEmergencyStop": _route("GET", f"{_AGENTS}/policy/emergency-stop"),
+        "setAgentEmergencyStop": _route(
+            "PUT", f"{_AGENTS}/policy/emergency-stop", required=["suspended"], optional=["reason"]
+        ),
+        "getAgentIssuerHistory": _route(
+            "GET", f"{_AGENTS}/issuers/:issuerId/history", query=["keyId"]
+        ),
+        "listAgentEndpointDomains": _route("GET", f"{_AGENTS}/endpoint-domains"),
+        "addAgentEndpointDomain": _route(
+            "POST", f"{_AGENTS}/endpoint-domains", required=["domain"]
+        ),
+        "removeAgentEndpointDomain": _route("DELETE", f"{_AGENTS}/endpoint-domains/:domainId"),
+        "listAgentPublisherDirectory": _route("GET", f"{_AGENTS}/publisher-directory"),
+        "enableAgentPublisherDirectoryEntry": _route(
+            "POST", f"{_AGENTS}/publisher-directory/:directoryId/enable"
+        ),
+        "disableAgentPublisherDirectoryEntry": _route(
+            "DELETE", f"{_AGENTS}/publisher-directory/:directoryId"
+        ),
+        "openAgentSession": _route(
+            "POST",
+            f"{_AGENTS}/sessions",
+            required=["agentProof", "surface", "mandateId", "subjectRef", "idempotencyKey"],
+            optional=["ttlSeconds", "idleTimeoutSeconds", "context"],
+        ),
+        "introspectAgentSession": _route(
+            "POST",
+            f"{_AGENTS}/sessions/introspect",
+            required=["sessionToken"],
+            optional=["agentProof"],
+        ),
+        "refreshAgentSession": _route(
+            "POST",
+            f"{_AGENTS}/sessions/:sessionId/refresh",
+            required=["idempotencyKey"],
+            optional=["ttlSeconds"],
+        ),
+        "endAgentSession": _route(
+            "POST", f"{_AGENTS}/sessions/:sessionId/end", optional=["endReason"]
+        ),
         "createAgentMandate": _route(
             "POST",
             _MANDATES,
-            required=["subject", "agent", "limits", "validUntil"],
+            required=["subject", "agent", "validUntil"],
             optional=[
+                "limits",
                 "scope",
                 "validFrom",
                 "actions",
@@ -581,14 +1083,17 @@ IDENTITY_ROUTES = freeze_routes(
                 "audience",
                 "velocity",
                 "confirmationAbove",
+                "integrity",
+                "delegation",
                 "confirmation",
             ],
         ),
         "createAgentMandateConfirmationChallenge": _route(
             "POST",
             f"{_MANDATES}/confirmation-challenges",
-            required=["subject", "agent", "limits", "validUntil"],
+            required=["subject", "agent", "validUntil"],
             optional=[
+                "limits",
                 "scope",
                 "validFrom",
                 "actions",
@@ -596,12 +1101,46 @@ IDENTITY_ROUTES = freeze_routes(
                 "audience",
                 "velocity",
                 "confirmationAbove",
+                "integrity",
+                "delegation",
             ],
         ),
+        "revokeAllAgentMandates": _route(
+            "POST", f"{_MANDATES}/revoke-all", optional=["subjectRef", "issuerId", "reason"]
+        ),
+        "searchAgentMandates": _route(
+            "POST",
+            f"{_MANDATES}/search",
+            required=["subjectRef"],
+            optional=["status", "issuerId", "limit", "cursor"],
+        ),
+        "createAgentMandateDelegation": _route(
+            "POST",
+            f"{_MANDATES}/:mandateId/delegations",
+            required=["subject", "agent", "validUntil", "agentProof", "idempotencyKey"],
+            optional=[
+                "limits",
+                "scope",
+                "validFrom",
+                "actions",
+                "tools",
+                "audience",
+                "velocity",
+                "confirmationAbove",
+                "integrity",
+                "delegation",
+            ],
+        ),
+        "getAgentMandateChain": _route("GET", f"{_MANDATES}/:mandateId/chain"),
         "getAgentMandate": _route("GET", f"{_MANDATES}/:mandateId"),
-        "listAgentMandates": _route("GET", _MANDATES, query=["limit", "cursor", "status"]),
+        "listAgentMandates": _route(
+            "GET", _MANDATES, query=["limit", "cursor", "status", "parentMandateId"]
+        ),
         "listAgentMandateReservations": _route(
             "GET", f"{_MANDATES}/:mandateId/reservations", query=["limit", "cursor", "status"]
+        ),
+        "listAgentMandateSessions": _route(
+            "GET", f"{_MANDATES}/:mandateId/sessions", query=["limit", "cursor", "status"]
         ),
         "revokeAgentMandate": _route("POST", f"{_MANDATES}/:mandateId/revoke", optional=["reason"]),
         "registerAgentConfirmationKey": _route(

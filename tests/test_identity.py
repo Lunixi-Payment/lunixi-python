@@ -5,6 +5,8 @@ Names in the fixtures are fictional.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from lunixi.errors import ConfigurationError
@@ -61,7 +63,36 @@ def test_analyze_sync_sends_the_signal_body_and_returns_the_trace(client_factory
 
     identity.analyze(payment_id="pay_1")
     assert path_of(transport.last) == "/api/v1/identity/live-sessions/analyze"
-    assert body_of(transport.last) == {"paymentId": "pay_1"}
+    sent = body_of(transport.last)
+    assert sent.pop("requestNonce")
+    assert sent == {"paymentId": "pay_1"}
+
+
+def test_analyze_sends_a_generated_request_nonce_or_the_callers_own(client_factory):
+    transport, client = client_factory(
+        ok({"traceId": "tr_1"}), ok({"traceId": "tr_2"}), ok({"traceId": "tr_3"})
+    )
+    identity = client.identity()
+    request = {"paymentId": "pay_1"}
+    identity.analyze_sync(request)
+    first = body_of(transport.last)["requestNonce"]
+    identity.analyze(request)
+    second = body_of(transport.last)["requestNonce"]
+    assert re.fullmatch(r"[0-9a-f]{32}", first)
+    assert re.fullmatch(r"[0-9a-f]{32}", second)
+    assert first != second
+    assert "requestNonce" not in request
+
+    identity.analyze_sync(payment_id="pay_1", request_nonce="nonce-fixture-1")
+    assert body_of(transport.last)["requestNonce"] == "nonce-fixture-1"
+
+
+@pytest.mark.parametrize("nonce", ["", "   ", "n" * 201, 42])
+def test_a_bad_request_nonce_is_refused_before_sending(client_factory, nonce):
+    transport, client = client_factory()
+    with pytest.raises(ConfigurationError, match="requestNonce must be"):
+        client.identity().analyze_sync(request_nonce=nonce)
+    assert transport.requests == []
 
 
 @pytest.mark.parametrize(

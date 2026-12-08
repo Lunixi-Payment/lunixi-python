@@ -108,6 +108,7 @@ from .identity import (
     content_digest,
     identity_link_reasons,
     is_identity_device_shared,
+    verify_confirmation_challenge,
 )
 from .insurance import (
     InsuranceClient,
@@ -428,6 +429,7 @@ __all__ = [
     "IdentityAgentConfirmationKeysClient",
     "arguments_digest",
     "content_digest",
+    "verify_confirmation_challenge",
     "is_identity_device_shared",
     "identity_link_reasons",
     "MarketplaceClient",

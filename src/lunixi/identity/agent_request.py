@@ -1,4 +1,5 @@
-"""Request checks of the agent routes (``agents.verify``, ``agent_mandates.*``).
+"""Request checks of the agent routes (``agents.verify``, ``agents.*_session``,
+``agent_mandates.*``).
 
 The rules mirror the gateway and identity validation of
 ``POST /api/v1/identity/agents/verify`` and ``/api/v1/identity/agent-mandates``
@@ -15,6 +16,7 @@ snake case (``idempotency_key``). Same rules as the Node SDK
 from __future__ import annotations
 
 import datetime as _dt
+import ipaddress
 import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, cast
 
@@ -25,24 +27,47 @@ from .values import (
     IDENTITY_AGENT_ACTION_LIMIT_FORMS,
     IDENTITY_AGENT_ACTION_NATURES,
     IDENTITY_AGENT_ACTION_RISKS,
+    IDENTITY_AGENT_ACTIONS,
     IDENTITY_AGENT_CLASSIFICATIONS,
     IDENTITY_AGENT_CONFIRMATION_ALGORITHMS,
     IDENTITY_AGENT_CONFIRMATION_FIELDS,
     IDENTITY_AGENT_CONFIRMATION_KEY_PUBLIC_KEY_FIELDS,
     IDENTITY_AGENT_CONFIRMATION_KEY_REGISTER_FIELDS,
     IDENTITY_AGENT_CONFIRMATION_KEY_STATUSES,
+    IDENTITY_AGENT_DELEGATION_CREATE_FIELDS,
+    IDENTITY_AGENT_DELEGATION_MAX_DEPTH,
+    IDENTITY_AGENT_DELEGATION_MIN_DEPTH,
+    IDENTITY_AGENT_EMERGENCY_STOP_FIELDS,
+    IDENTITY_AGENT_ENDPOINT_DOMAIN_FIELDS,
     IDENTITY_AGENT_HTTP_SIGNATURE_FIELDS,
+    IDENTITY_AGENT_MANDATE_ACTION_FIELDS,
     IDENTITY_AGENT_MANDATE_CREATE_FIELDS,
+    IDENTITY_AGENT_MANDATE_DELEGATION_FIELDS,
+    IDENTITY_AGENT_MANDATE_INTEGRITY_FIELDS,
+    IDENTITY_AGENT_MANDATE_LIMITS_FIELDS,
+    IDENTITY_AGENT_MANDATE_SEARCH_FIELDS,
     IDENTITY_AGENT_MANDATE_STATUSES,
     IDENTITY_AGENT_PRODUCT_CONTEXTS,
+    IDENTITY_AGENT_RECIPIENT_DISPLAY_MAX_DIGITS,
+    IDENTITY_AGENT_RECIPIENT_DISPLAY_MAX_LENGTH,
     IDENTITY_AGENT_RECOMMENDATION_DECISIONS,
+    IDENTITY_AGENT_RESERVATION_CHALLENGE_FIELDS,
     IDENTITY_AGENT_RESERVATION_COMMIT_FIELDS,
     IDENTITY_AGENT_RESERVATION_CONFIRM_FIELDS,
     IDENTITY_AGENT_RESERVATION_RELEASE_FIELDS,
     IDENTITY_AGENT_RESERVATION_STATUSES,
+    IDENTITY_AGENT_REVOKE_ALL_FIELDS,
+    IDENTITY_AGENT_SESSION_END_FIELDS,
+    IDENTITY_AGENT_SESSION_INTROSPECT_FIELDS,
+    IDENTITY_AGENT_SESSION_OPEN_CONTEXT_FIELDS,
+    IDENTITY_AGENT_SESSION_OPEN_FIELDS,
+    IDENTITY_AGENT_SESSION_REFRESH_FIELDS,
+    IDENTITY_AGENT_SESSION_REQUESTED_END_REASONS,
+    IDENTITY_AGENT_SESSION_STATUSES,
     IDENTITY_AGENT_SURFACES,
     IDENTITY_AGENT_VERIFY_CONTEXT_FIELDS,
     IDENTITY_AGENT_VERIFY_FIELDS,
+    IDENTITY_AGENT_VERIFY_INCLUDE_VALUES,
 )
 
 __all__ = [
@@ -63,6 +88,24 @@ __all__ = [
     "to_confirmation_key_id",
     "verification_list_query",
     "to_verification_id",
+    "to_session_token",
+    "to_session_id",
+    "open_session_body",
+    "introspect_session_body",
+    "refresh_session_body",
+    "end_session_body",
+    "session_list_query",
+    "verify_include",
+    "delegation_body",
+    "revoke_all_body",
+    "mandate_search_body",
+    "emergency_stop_body",
+    "to_issuer_id",
+    "issuer_history_query",
+    "to_endpoint_domain",
+    "endpoint_domain_body",
+    "to_endpoint_domain_id",
+    "to_directory_id",
 ]
 
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9._:-]{8,128}")
@@ -103,6 +146,32 @@ _ARGUMENTS_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _BODY_DIGEST = re.compile(r"(?:sha-256|sha-512)=:[A-Za-z0-9+/]+={0,2}:")
 _BASE64URL = re.compile(r"[A-Za-z0-9_-]+")
 _VERIFICATION_ID = re.compile(r"agv_[0-9a-f]{32}")
+# The signing key id (``keyid``) of an agent call: 1-128 visible ASCII characters.
+_AGENT_KEY_ID = re.compile(r"[\x21-\x7e]{1,128}")
+# Characters a masked recipient display cannot hold (C0 / C1 controls, line and paragraph
+# separators).
+_DISPLAY_CONTROL = re.compile("[\u0000-\u001f\u007f-\u009f\u2028\u2029]")
+# The characters JavaScript's ``String.prototype.trim`` removes (the server trims with it).
+_JS_TRIM = (
+    "\t\n\u000b\u000c\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006"
+    "\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
+# An agent session token: ``ags_`` + base64url of 32 bytes. A secret: never echoed in an error.
+_SESSION_TOKEN = re.compile(r"ags_[A-Za-z0-9_-]{43}")
+_MIN_SESSION_TTL = 60
+_MAX_SESSION_TTL = 86400
+_MIN_SESSION_IDLE = 60
+_MAX_SESSION_IDLE = 3600
+# A publisher directory entry id (lower case, digits, ``.`` ``_`` ``-``; at most 64).
+_DIRECTORY_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+# One label of an agent endpoint domain (the server's rule).
+_DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+_MAX_DOMAIN_INPUT = 260
+_MAX_DOMAIN_HOST = 253
+_NO_MONEY_LIMITS = (
+    "limits.perTransactionMax, limits.totalMax and limits.currency are required unless "
+    "actions lists only catalog actions that carry no amount (a no-money mandate)."
+)
 _MAX_BODY_DIGEST = 160
 _ALLOW_LIST_FIELDS = ("recipientRefs", "instrumentRefs", "institutionRefs")
 # Passkey assertion and key sizes (base64url characters), as the gateway checks them.
@@ -122,6 +191,11 @@ _JWK_SHAPES: Dict[str, Dict[str, Any]] = {
     "RS256": {"kty": "RSA", "crv": None, "members": ("n", "e")},
     "EdDSA": {"kty": "OKP", "crv": "Ed25519", "members": ("x",)},
 }
+# A mandate is granted to the publisher's agent; the server refuses ``agent.actorId`` on creation.
+_AGENT_ACTOR_NOT_SUPPORTED = (
+    "agent.actorId is not supported: a mandate is granted to the publisher's agent "
+    "(agent.issuerId)."
+)
 # The ``status`` filter of a mandate's reservations (``rejected`` holds are not listed).
 _RESERVATION_FILTER_STATUSES = tuple(
     status for status in IDENTITY_AGENT_RESERVATION_STATUSES if status != "rejected"
@@ -133,6 +207,7 @@ _VERIFICATION_FILTERS = (
     "mandateId",
     "action",
     "recommendation",
+    "sessionId",
     "createdFrom",
     "createdTo",
 )
@@ -377,6 +452,139 @@ def verify_body(request: Any) -> Dict[str, Any]:
     digest = _text(body.get("argumentsDigest"), "argumentsDigest", pattern=_ARGUMENTS_DIGEST)
     if digest is not None:
         out["argumentsDigest"] = digest
+    if _given(body.get("sessionToken")):
+        out["sessionToken"] = to_session_token(body["sessionToken"])
+    include = verify_include(body.get("include"))
+    if include:
+        out["include"] = include
+    return out
+
+
+def verify_include(value: Any) -> Optional[List[str]]:
+    """``include`` of ``agents.verify``: a list of distinct ``trust`` / ``agentHistory``.
+    An empty list is not sent."""
+    seen: List[str] = []
+
+    def check(entry: Any, field: str) -> str:
+        include = _one_of(entry, field, IDENTITY_AGENT_VERIFY_INCLUDE_VALUES)
+        if include in seen:
+            raise ConfigurationError(f"{field} is listed twice.")
+        seen.append(include)
+        return include
+
+    listed = _list(value, "include", len(IDENTITY_AGENT_VERIFY_INCLUDE_VALUES), check)
+    return listed or None
+
+
+def to_session_token(value: Any, field: str = "sessionToken") -> str:
+    """An agent session token (``ags_`` + 43 base64url characters), as the agent
+    presented it. The error names the field only: the token is a secret."""
+    if not isinstance(value, str) or not _SESSION_TOKEN.fullmatch(value):
+        raise ConfigurationError(f"{field} has an invalid format.")
+    return value
+
+
+def to_session_id(value: Any) -> str:
+    """An agent session id: the ``session.id`` of ``agents.open_session``."""
+    return _uuid(value, "sessionId")
+
+
+def open_session_body(request: Any) -> Dict[str, Any]:
+    """Body of ``POST /api/v1/identity/agents/sessions``: ``{agentProof, surface,
+    mandateId, subjectRef, idempotencyKey, ttlSeconds?, idleTimeoutSeconds?,
+    context?: {toolName?}}``. ``ttlSeconds`` 60-86400 (server default 900),
+    ``idleTimeoutSeconds`` 60-3600."""
+    body = _closed(request, "agents.openSession request", IDENTITY_AGENT_SESSION_OPEN_FIELDS)
+    if "agentProof" not in body:
+        raise ConfigurationError("agentProof is required.")
+    out: Dict[str, Any] = {
+        "agentProof": _agent_proof(body["agentProof"]),
+        "surface": _one_of(body.get("surface"), "surface", IDENTITY_AGENT_SURFACES),
+        "mandateId": to_mandate_id(body.get("mandateId")),
+        "subjectRef": cast(str, _reference(body.get("subjectRef"), "subjectRef", required=True)),
+        "idempotencyKey": _required_text(
+            body.get("idempotencyKey"), "idempotencyKey", pattern=_IDEMPOTENCY_KEY
+        ),
+    }
+    if "ttlSeconds" in body:
+        out["ttlSeconds"] = _integer(
+            body["ttlSeconds"], "ttlSeconds", _MIN_SESSION_TTL, _MAX_SESSION_TTL
+        )
+    if "idleTimeoutSeconds" in body:
+        out["idleTimeoutSeconds"] = _integer(
+            body["idleTimeoutSeconds"], "idleTimeoutSeconds", _MIN_SESSION_IDLE, _MAX_SESSION_IDLE
+        )
+    if "context" in body:
+        context = _closed(body["context"], "context", IDENTITY_AGENT_SESSION_OPEN_CONTEXT_FIELDS)
+        tool_name = _text(context.get("toolName"), "context.toolName", pattern=_TOOL_NAME)
+        if tool_name is not None:
+            out["context"] = {"toolName": tool_name}
+    return out
+
+
+def introspect_session_body(request: Any) -> Dict[str, Any]:
+    """Body of ``POST /api/v1/identity/agents/sessions/introspect``:
+    ``{sessionToken, agentProof?}``."""
+    body = _closed(
+        request, "agents.introspectSession request", IDENTITY_AGENT_SESSION_INTROSPECT_FIELDS
+    )
+    if not _given(body.get("sessionToken")):
+        raise ConfigurationError("sessionToken is required.")
+    out: Dict[str, Any] = {"sessionToken": to_session_token(body["sessionToken"])}
+    if "agentProof" in body:
+        out["agentProof"] = _agent_proof(body["agentProof"])
+    return out
+
+
+def refresh_session_body(options: Any) -> Dict[str, Any]:
+    """Body of ``POST /api/v1/identity/agents/sessions/{sessionId}/refresh``:
+    ``{idempotencyKey, ttlSeconds?}`` (60-86400)."""
+    body = _closed(options, "agents.refreshSession options", IDENTITY_AGENT_SESSION_REFRESH_FIELDS)
+    out: Dict[str, Any] = {
+        "idempotencyKey": _required_text(
+            body.get("idempotencyKey"), "idempotencyKey", pattern=_IDEMPOTENCY_KEY
+        )
+    }
+    if "ttlSeconds" in body:
+        out["ttlSeconds"] = _integer(
+            body["ttlSeconds"], "ttlSeconds", _MIN_SESSION_TTL, _MAX_SESSION_TTL
+        )
+    return out
+
+
+def end_session_body(options: Any) -> Dict[str, str]:
+    """Body of ``POST /api/v1/identity/agents/sessions/{sessionId}/end``:
+    ``{endReason?}`` (``logout`` by default, or ``ended_by_merchant``)."""
+    body = _closed(
+        options if options is not None else {},
+        "agents.endSession options",
+        IDENTITY_AGENT_SESSION_END_FIELDS,
+    )
+    if not _given(body.get("endReason")):
+        return {}
+    return {
+        "endReason": _one_of(
+            body["endReason"], "endReason", IDENTITY_AGENT_SESSION_REQUESTED_END_REASONS
+        )
+    }
+
+
+def session_list_query(filters: Any) -> Dict[str, Any]:
+    """Filters of ``agent_mandates.list_sessions``: ``limit`` (1-100), ``cursor``,
+    ``status`` (``active``, ``ended``, ``expired``)."""
+    query = _closed(
+        filters if filters is not None else {},
+        "agentMandates.listSessions filters",
+        ("limit", "cursor", "status"),
+    )
+    out: Dict[str, Any] = {}
+    if "limit" in query:
+        out["limit"] = _page_limit(query["limit"])
+    cursor = _text(query.get("cursor"), "cursor", maximum=_MAX_CURSOR)
+    if cursor is not None:
+        out["cursor"] = cursor
+    if _given(query.get("status")):
+        out["status"] = _one_of(query["status"], "status", IDENTITY_AGENT_SESSION_STATUSES)
     return out
 
 
@@ -429,10 +637,12 @@ def confirmation(value: Any, field: str = "confirmation") -> Dict[str, str]:
 
 def commit_reservation_body(options: Any) -> Dict[str, Any]:
     """Body of ``POST /api/v1/identity/agents/reservations/{reservationId}/commit``:
-    ``{amount?, argumentsDigest?, idempotencyKey, confirmation?}``. ``amount`` and
-    ``argumentsDigest`` must be the ones the reservation was made with;
-    ``confirmation`` is the passkey assertion of a challenge made for this
-    reservation."""
+    ``{amount?, argumentsDigest?, idempotencyKey, confirmation?, currency?, action?,
+    recipientRef?, agentKeyId?}``. ``amount`` and ``argumentsDigest`` must be the ones
+    the reservation was made with; ``confirmation`` is the passkey assertion of a
+    challenge made for this reservation. ``currency``, ``action``, ``recipientRef``
+    (hashed by the server, not stored) and ``agentKeyId`` are checked only when sent:
+    each must match the hold."""
     body = _closed(
         options, "agents.commitReservation options", IDENTITY_AGENT_RESERVATION_COMMIT_FIELDS
     )
@@ -447,7 +657,59 @@ def commit_reservation_body(options: Any) -> Dict[str, Any]:
     )
     if "confirmation" in body:
         out["confirmation"] = confirmation(body["confirmation"])
+    binding = {
+        "currency": _text(body.get("currency"), "currency", pattern=_CURRENCY),
+        "action": _text(body.get("action"), "action", pattern=_ACTION_CODE),
+        "recipientRef": _reference(body.get("recipientRef"), "recipientRef"),
+        "agentKeyId": _text(body.get("agentKeyId"), "agentKeyId", pattern=_AGENT_KEY_ID),
+    }
+    for key, value in binding.items():
+        if value is not None:
+            out[key] = value
     return out
+
+
+def _utf16_length(value: str) -> int:
+    return len(value.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def to_recipient_display(value: Any) -> str:
+    """``recipientDisplay``: the recipient as you show it to the user, masked by you
+    (``TR** **** **** **** **** **26``, ``A*** Y****``). A string of 1-128 characters
+    (UTF-16 units, after trimming), no control characters and at most 6 digits: an
+    unmasked account, card or phone number is refused. The error never contains the
+    value. Sent as given."""
+    if not isinstance(value, str):
+        raise ConfigurationError("recipientDisplay must be a string.")
+    display = value.strip(_JS_TRIM)
+    if not display or _utf16_length(value) > IDENTITY_AGENT_RECIPIENT_DISPLAY_MAX_LENGTH:
+        raise ConfigurationError(
+            "recipientDisplay must be 1 to "
+            f"{IDENTITY_AGENT_RECIPIENT_DISPLAY_MAX_LENGTH} characters."
+        )
+    if _DISPLAY_CONTROL.search(display):
+        raise ConfigurationError("recipientDisplay has an invalid format.")
+    if sum(1 for char in display if char.isdecimal()) > IDENTITY_AGENT_RECIPIENT_DISPLAY_MAX_DIGITS:
+        raise ConfigurationError(
+            "recipientDisplay must be masked: at most "
+            f"{IDENTITY_AGENT_RECIPIENT_DISPLAY_MAX_DIGITS} digits."
+        )
+    return value
+
+
+def reservation_challenge_body(options: Any) -> Optional[Dict[str, str]]:
+    """Body of ``POST /api/v1/identity/agents/reservations/{reservationId}/confirmation-challenge``:
+    ``{recipientDisplay?}``. ``None`` (or no ``recipientDisplay``) sends no body."""
+    if options is None:
+        return None
+    body = _closed(
+        options,
+        "agents.createReservationConfirmationChallenge options",
+        IDENTITY_AGENT_RESERVATION_CHALLENGE_FIELDS,
+    )
+    if "recipientDisplay" not in body:
+        return None
+    return {"recipientDisplay": to_recipient_display(body["recipientDisplay"])}
 
 
 def confirm_reservation_body(options: Any) -> Dict[str, Any]:
@@ -590,11 +852,12 @@ def _action_limits(value: Any, field: str) -> Dict[str, Any]:
 
 
 def _actions(value: Any) -> List[Dict[str, Any]]:
-    """``actions``: 1-50 ``{code, attributes?, limits?, requiresConfirmation?}``, each code once."""
+    """``actions``: 1-50 ``{code, attributes?, limits?, requiresConfirmation?,
+    requireBodyBound?}``, each code once."""
     seen: set = set()
 
     def check(entry: Any, field: str) -> Dict[str, Any]:
-        action = _closed(entry, field, ("code", "attributes", "limits", "requiresConfirmation"))
+        action = _closed(entry, field, IDENTITY_AGENT_MANDATE_ACTION_FIELDS)
         code = _required_text(action.get("code"), f"{field}.code", pattern=_ACTION_CODE)
         if code in seen:
             raise ConfigurationError(f"{field}.code is listed twice.")
@@ -607,6 +870,10 @@ def _actions(value: Any) -> List[Dict[str, Any]]:
         if "requiresConfirmation" in action:
             rule["requiresConfirmation"] = _boolean(
                 action["requiresConfirmation"], f"{field}.requiresConfirmation"
+            )
+        if "requireBodyBound" in action:
+            rule["requireBodyBound"] = _boolean(
+                action["requireBodyBound"], f"{field}.requireBodyBound"
             )
         return rule
 
@@ -647,7 +914,7 @@ def _velocity(value: Any) -> List[Dict[str, Any]]:
 def create_mandate_body(request: Any) -> Dict[str, Any]:
     """Body of ``POST /api/v1/identity/agent-mandates``.
 
-    ``{subject: {type: "account", id}, agent: {issuerId, actorId?},
+    ``{subject: {type: "account", id}, agent: {issuerId},
     limits: {perTransactionMax, totalMax, currency, maxCount?},
     scope?: {productContexts?, recipientRefs?}, validFrom?, validUntil,
     actions?, tools?, audience?, velocity?, confirmationAbove?, confirmation?}``.
@@ -663,37 +930,24 @@ def create_mandate_body(request: Any) -> Dict[str, Any]:
         raise ConfigurationError("subject.type must be account.")
     subject_id = _reference(subject.get("id"), "subject.id", required=True)
 
-    agent = _closed(body.get("agent"), "agent", ("issuerId", "actorId"))
+    raw_agent = body.get("agent")
+    if isinstance(raw_agent, Mapping) and any(
+        isinstance(key, str) and camel(key) == "actorId" for key in raw_agent
+    ):
+        raise ConfigurationError(_AGENT_ACTOR_NOT_SUPPORTED)
+    agent = _closed(raw_agent, "agent", ("issuerId",))
     out_agent: Dict[str, str] = {
         "issuerId": _required_text(agent.get("issuerId"), "agent.issuerId", pattern=_AGENT_ID)
     }
-    actor_id = _text(agent.get("actorId"), "agent.actorId", pattern=_AGENT_ID)
-    if actor_id is not None:
-        out_agent["actorId"] = actor_id
 
-    limits = _closed(
-        body.get("limits"), "limits", ("perTransactionMax", "totalMax", "currency", "maxCount")
-    )
-    per_transaction_max = _minor(limits.get("perTransactionMax"), "limits.perTransactionMax")
-    total_max = _minor(limits.get("totalMax"), "limits.totalMax")
-    if int(per_transaction_max) > int(total_max):
-        raise ConfigurationError("limits.perTransactionMax cannot exceed limits.totalMax.")
-    out_limits: Dict[str, Any] = {
-        "perTransactionMax": per_transaction_max,
-        "totalMax": total_max,
-        "currency": _currency(limits.get("currency"), "limits.currency"),
-    }
-    if "maxCount" in limits:
-        count = limits["maxCount"]
-        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= _MAX_COUNT:
-            raise ConfigurationError(f"limits.maxCount must be an integer from 1 to {_MAX_COUNT}.")
-        out_limits["maxCount"] = count
+    out_limits = _mandate_limits(body)
 
     out: Dict[str, Any] = {
         "subject": {"type": "account", "id": subject_id},
         "agent": out_agent,
-        "limits": out_limits,
     }
+    if out_limits is not None:
+        out["limits"] = out_limits
     if "scope" in body:
         scope = _closed(body["scope"], "scope", ("productContexts", "recipientRefs"))
         out_scope: Dict[str, Any] = {}
@@ -738,8 +992,121 @@ def create_mandate_body(request: Any) -> Dict[str, Any]:
         out["confirmationAbove"] = _minor(
             body["confirmationAbove"], "confirmationAbove", positive=False
         )
+    if "integrity" in body:
+        integrity = _closed(body["integrity"], "integrity", IDENTITY_AGENT_MANDATE_INTEGRITY_FIELDS)
+        out["integrity"] = {
+            "requireBodyBound": _boolean(
+                integrity.get("requireBodyBound"), "integrity.requireBodyBound"
+            )
+        }
+    if "delegation" in body:
+        out["delegation"] = _delegation_settings(body["delegation"])
+    if "perTransactionMax" not in out.get("limits", {}):
+        _check_no_money_rules(out)
     if "confirmation" in body:
         out["confirmation"] = confirmation(body["confirmation"])
+    return out
+
+
+def _mandate_limits(body: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """``limits`` of a mandate. ``perTransactionMax``, ``totalMax`` and ``currency`` go
+    together; all three (or ``limits`` itself) may be left out only when ``actions``
+    lists catalog actions alone (a no-money mandate; the server checks that none carries
+    an amount). ``None`` when nothing is to be sent."""
+    limits = (
+        _closed(body["limits"], "limits", IDENTITY_AGENT_MANDATE_LIMITS_FIELDS)
+        if "limits" in body
+        else {}
+    )
+    out: Dict[str, Any] = {}
+    if any(field in limits for field in ("perTransactionMax", "totalMax", "currency")):
+        out["perTransactionMax"] = _minor(
+            limits.get("perTransactionMax"), "limits.perTransactionMax"
+        )
+        out["totalMax"] = _minor(limits.get("totalMax"), "limits.totalMax")
+        if int(out["perTransactionMax"]) > int(out["totalMax"]):
+            raise ConfigurationError("limits.perTransactionMax cannot exceed limits.totalMax.")
+        out["currency"] = _currency(limits.get("currency"), "limits.currency")
+    elif not _only_catalog_actions(body.get("actions")):
+        raise ConfigurationError(_NO_MONEY_LIMITS)
+    if "maxCount" in limits:
+        count = limits["maxCount"]
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= _MAX_COUNT:
+            raise ConfigurationError(f"limits.maxCount must be an integer from 1 to {_MAX_COUNT}.")
+        out["maxCount"] = count
+    return out or None
+
+
+def _only_catalog_actions(actions: Any) -> bool:
+    """True for a non-empty ``actions`` list whose every code is in the action catalog."""
+    if not isinstance(actions, (list, tuple)) or not actions:
+        return False
+    return all(
+        isinstance(action, Mapping) and action.get("code") in IDENTITY_AGENT_ACTIONS
+        for action in actions
+    )
+
+
+def _check_no_money_rules(out: Mapping[str, Any]) -> None:
+    """A no-money mandate cannot carry ``confirmationAbove`` or ``velocity[].maxAmount``."""
+    if "confirmationAbove" in out:
+        raise ConfigurationError(
+            "confirmationAbove needs the money limits (limits.perTransactionMax, totalMax, currency)."
+        )
+    for index, rule in enumerate(out.get("velocity") or []):
+        if "maxAmount" in rule:
+            raise ConfigurationError(
+                f"velocity[{index}].maxAmount needs the money limits "
+                "(limits.perTransactionMax, totalMax, currency)."
+            )
+
+
+def _delegation_settings(value: Any) -> Dict[str, Any]:
+    """``delegation``: ``{allowed, maxDepth?}``. ``allowed: True`` needs ``maxDepth``
+    (1-3); ``allowed: False`` takes none."""
+    delegation = _closed(value, "delegation", IDENTITY_AGENT_MANDATE_DELEGATION_FIELDS)
+    allowed = _boolean(delegation.get("allowed"), "delegation.allowed")
+    if not allowed:
+        if "maxDepth" in delegation:
+            raise ConfigurationError("delegation.maxDepth is only accepted with allowed: true.")
+        return {"allowed": False}
+    if "maxDepth" not in delegation:
+        raise ConfigurationError("delegation.maxDepth is required with allowed: true.")
+    return {
+        "allowed": True,
+        "maxDepth": _integer(
+            delegation["maxDepth"],
+            "delegation.maxDepth",
+            IDENTITY_AGENT_DELEGATION_MIN_DEPTH,
+            IDENTITY_AGENT_DELEGATION_MAX_DEPTH,
+        ),
+    }
+
+
+def delegation_body(request: Any) -> Dict[str, Any]:
+    """Body of ``POST /api/v1/identity/agent-mandates/{mandateId}/delegations``: the
+    create body of the delegated mandate, checked as :func:`create_mandate_body` does
+    (``confirmation`` is not accepted), plus ``agentProof`` (the delegating agent's
+    HTTP message signature, required) and ``idempotencyKey`` (required)."""
+    body = _closed(
+        request, "agentMandates.createDelegation request", IDENTITY_AGENT_DELEGATION_CREATE_FIELDS
+    )
+    if "agentProof" not in body:
+        raise ConfigurationError("agentProof is required.")
+    agent_proof = _agent_proof(body["agentProof"])
+    if "httpSignature" not in agent_proof:
+        raise ConfigurationError(
+            "agentProof.httpSignature is required: the delegating agent signs the request."
+        )
+    idempotency_key = _required_text(
+        body.get("idempotencyKey"), "idempotencyKey", pattern=_IDEMPOTENCY_KEY
+    )
+    create = {
+        key: entry for key, entry in body.items() if key not in ("agentProof", "idempotencyKey")
+    }
+    out = create_mandate_body(create)
+    out["agentProof"] = agent_proof
+    out["idempotencyKey"] = idempotency_key
     return out
 
 
@@ -754,11 +1121,12 @@ def mandate_challenge_body(request: Any) -> Dict[str, Any]:
 
 
 def mandate_list_query(filters: Any) -> Dict[str, Any]:
-    """Filters of ``agent_mandates.list``: ``limit`` (1-100), ``cursor``, ``status``."""
+    """Filters of ``agent_mandates.list``: ``limit`` (1-100), ``cursor``, ``status``,
+    ``parentMandateId`` (the direct delegated mandates of one mandate)."""
     query = _closed(
         filters if filters is not None else {},
         "agentMandates.list filters",
-        ("limit", "cursor", "status"),
+        ("limit", "cursor", "status", "parentMandateId"),
     )
     out: Dict[str, Any] = {}
     if "limit" in query:
@@ -768,6 +1136,8 @@ def mandate_list_query(filters: Any) -> Dict[str, Any]:
         out["cursor"] = cursor
     if _given(query.get("status")):
         out["status"] = _one_of(query["status"], "status", IDENTITY_AGENT_MANDATE_STATUSES)
+    if _given(query.get("parentMandateId")):
+        out["parentMandateId"] = _uuid(query["parentMandateId"], "parentMandateId")
     return out
 
 
@@ -804,7 +1174,7 @@ def _parse_instant(value: str) -> _dt.datetime:
 
 def verification_list_query(filters: Any) -> Dict[str, Any]:
     """Filters of ``agents.list_verifications``: ``limit`` (1-100), ``cursor``,
-    ``classification``, ``mandateId``, ``action``, ``recommendation``,
+    ``classification``, ``mandateId``, ``action``, ``recommendation``, ``sessionId``,
     ``createdFrom``, ``createdTo`` (an aware datetime or an ISO 8601 string;
     ``createdFrom`` not after ``createdTo``)."""
     query = _closed(
@@ -831,6 +1201,8 @@ def verification_list_query(filters: Any) -> Dict[str, Any]:
         out["recommendation"] = _one_of(
             query["recommendation"], "recommendation", IDENTITY_AGENT_RECOMMENDATION_DECISIONS
         )
+    if _given(query.get("sessionId")):
+        out["sessionId"] = to_session_id(query["sessionId"])
     for name in ("createdFrom", "createdTo"):
         instant = _instant(query.get(name), name, False)
         if instant is not None:
@@ -940,3 +1312,150 @@ def revoke_body(options: Any) -> Dict[str, str]:
     )
     reason = _text(body.get("reason"), "reason", maximum=_MAX_REASON)
     return {} if reason is None else {"reason": reason}
+
+
+def revoke_all_body(request: Any) -> Dict[str, str]:
+    """Body of ``POST /api/v1/identity/agent-mandates/revoke-all``: exactly one of
+    ``subjectRef`` (your customer id; hashed by the server, never stored) or
+    ``issuerId``, plus ``reason?`` (at most 256 characters). The error never contains
+    the customer id."""
+    body = _closed(request, "agentMandates.revokeAll request", IDENTITY_AGENT_REVOKE_ALL_FIELDS)
+    subject_ref = _reference(body.get("subjectRef"), "subjectRef")
+    issuer_id = _text(body.get("issuerId"), "issuerId", pattern=_AGENT_ID)
+    if (subject_ref is None) == (issuer_id is None):
+        raise ConfigurationError("Exactly one of subjectRef or issuerId is required.")
+    out: Dict[str, str] = (
+        {"subjectRef": subject_ref}
+        if subject_ref is not None
+        else {"issuerId": cast(str, issuer_id)}
+    )
+    reason = _text(body.get("reason"), "reason", maximum=_MAX_REASON)
+    if reason is not None:
+        out["reason"] = reason
+    return out
+
+
+def mandate_search_body(request: Any) -> Dict[str, Any]:
+    """Body of ``POST /api/v1/identity/agent-mandates/search``: ``subjectRef``
+    (required, your customer id), ``status?``, ``issuerId?``, ``limit?`` (1-100),
+    ``cursor?``. The customer id travels in the body, never in the URL; the error never
+    contains it."""
+    body = _closed(request, "agentMandates.search request", IDENTITY_AGENT_MANDATE_SEARCH_FIELDS)
+    out: Dict[str, Any] = {
+        "subjectRef": cast(str, _reference(body.get("subjectRef"), "subjectRef", required=True))
+    }
+    if _given(body.get("status")):
+        out["status"] = _one_of(body["status"], "status", IDENTITY_AGENT_MANDATE_STATUSES)
+    issuer_id = _text(body.get("issuerId"), "issuerId", pattern=_AGENT_ID)
+    if issuer_id is not None:
+        out["issuerId"] = issuer_id
+    if "limit" in body:
+        out["limit"] = _page_limit(body["limit"])
+    cursor = _text(body.get("cursor"), "cursor", maximum=_MAX_CURSOR)
+    if cursor is not None:
+        out["cursor"] = cursor
+    return out
+
+
+def emergency_stop_body(request: Any) -> Dict[str, Any]:
+    """Body of ``PUT /api/v1/identity/agents/policy/emergency-stop``: ``{suspended,
+    reason?}``; ``reason`` (at most 256 characters) is required when turning the stop on."""
+    body = _closed(request, "agents.setEmergencyStop request", IDENTITY_AGENT_EMERGENCY_STOP_FIELDS)
+    out: Dict[str, Any] = {"suspended": _boolean(body.get("suspended"), "suspended")}
+    reason = _text(body.get("reason"), "reason", maximum=_MAX_REASON, required=out["suspended"])
+    if reason is not None and reason.strip() != "":
+        out["reason"] = reason
+    elif out["suspended"]:
+        raise ConfigurationError("reason is required.")
+    return out
+
+
+def to_issuer_id(value: Any) -> str:
+    """An agent publisher id: 1-128 of ``A-Z a-z 0-9 . _ : / @ -``."""
+    return _required_text(
+        value.strip() if isinstance(value, str) else value, "issuerId", pattern=_AGENT_ID
+    )
+
+
+def issuer_history_query(options: Any) -> Dict[str, str]:
+    """Query of ``agents.get_issuer_history``: ``{keyId?}`` (same format as ``issuerId``)."""
+    query = _closed(
+        options if options is not None else {}, "agents.getIssuerHistory options", ("keyId",)
+    )
+    key_id = _text(query.get("keyId"), "keyId", pattern=_AGENT_ID)
+    return {} if key_id is None else {"keyId": key_id}
+
+
+def to_endpoint_domain(raw: Any) -> str:
+    """An agent endpoint domain, checked as the server does (``parseAgentEndpointDomain``):
+    a host name with an optional port; no scheme, path, query, user info, whitespace,
+    wildcard or IP address; at least two labels of 1-63 ``a-z 0-9 -`` (not starting or
+    ending with ``-``), at most 253 characters, the last label not all digits; port
+    1-65535 without a leading zero. Returns the value as given."""
+    if not isinstance(raw, str) or raw.strip() == "":
+        raise ConfigurationError("domain is required.")
+    if len(raw) > _MAX_DOMAIN_INPUT:
+        raise ConfigurationError(f"domain is longer than {_MAX_DOMAIN_INPUT} characters.")
+    value = raw.strip().lower()
+    if "://" in value:
+        raise ConfigurationError("domain must not have a scheme (https://).")
+    if re.search(r"\s", value):
+        raise ConfigurationError("domain must not contain whitespace.")
+    if "*" in value:
+        raise ConfigurationError("domain must not be a wildcard.")
+    if "@" in value:
+        raise ConfigurationError("domain must not contain user info.")
+    if re.search(r"[/?#]", value):
+        raise ConfigurationError("domain must not have a path, query or fragment.")
+    if value.startswith("["):
+        raise ConfigurationError("domain must be a host name, not an IP address.")
+    colon = value.rfind(":")
+    if colon != -1:
+        port = value[colon + 1 :]
+        value = value[:colon]
+        if (
+            not re.fullmatch(r"[0-9]{1,5}", port)
+            or not 1 <= int(port) <= 65535
+            or port.startswith("0")
+        ):
+            raise ConfigurationError("domain has an invalid port.")
+        if ":" in value:
+            raise ConfigurationError("domain must be a host name, not an IP address.")
+    if value.endswith("."):
+        value = value[:-1]
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        pass
+    else:
+        raise ConfigurationError("domain must be a host name, not an IP address.")
+    labels = value.split(".")
+    if (
+        value == ""
+        or len(value) > _MAX_DOMAIN_HOST
+        or len(labels) < 2
+        or any(not _DOMAIN_LABEL.fullmatch(label) for label in labels)
+        or re.fullmatch(r"[0-9]+", labels[-1])
+    ):
+        raise ConfigurationError("domain has an invalid host name.")
+    return raw
+
+
+def endpoint_domain_body(request: Any) -> Dict[str, str]:
+    """Body of ``POST /api/v1/identity/agents/endpoint-domains``: ``{domain}``."""
+    body = _closed(
+        request, "agents.addEndpointDomain request", IDENTITY_AGENT_ENDPOINT_DOMAIN_FIELDS
+    )
+    return {"domain": to_endpoint_domain(body.get("domain"))}
+
+
+def to_endpoint_domain_id(value: Any) -> str:
+    """An endpoint domain id: the ``id`` of a listed or added domain."""
+    return _uuid(value, "domainId")
+
+
+def to_directory_id(value: Any) -> str:
+    """A publisher directory entry id: 1-64 of ``a-z 0-9 . _ -``."""
+    return _required_text(
+        value.strip() if isinstance(value, str) else value, "directoryId", pattern=_DIRECTORY_ID
+    )

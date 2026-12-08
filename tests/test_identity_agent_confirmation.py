@@ -82,7 +82,7 @@ def jwk():
 
 MANDATE_REQUEST = {
     "subject": SUBJECT,
-    "agent": {"issuerId": "agent.example", "actorId": "assistant-01"},
+    "agent": {"issuerId": "agent.example"},
     "limits": {"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY"},
     "validUntil": "2027-01-08T00:00:00Z",
     "confirmationAbove": "0",
@@ -138,6 +138,10 @@ def test_value_lists_follow_the_server_lists():
         "mandate_not_provided",
         "mandate_refused",
         "confirmation_required",
+        "session_not_active",
+        "session_binding_mismatch",
+        "body_not_bound",
+        "agent_operations_suspended",
     )
     assert len(IDENTITY_AGENT_CONFIRMATION_REASON_CODES) == 17
     assert IDENTITY_AGENT_CONFIRMATION_REASON_CODES[-1] == "sign_count_regressed"
@@ -145,14 +149,14 @@ def test_value_lists_follow_the_server_lists():
     assert IDENTITY_AGENT_CONFIRMATION_KEY_STATUSES == ("active", "revoked")
     assert IDENTITY_AGENT_CONTENT_DIGEST_ALGORITHMS == ("sha-256", "sha-512")
     assert len(IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES) == 7
-    assert IDENTITY_AGENT_RESERVATION_OUTCOMES[-3:] == (
+    assert IDENTITY_AGENT_RESERVATION_OUTCOMES[-10:-7] == (
         "confirmation_required",
         "confirmation_invalid",
         "confirmed",
     )
     assert IDENTITY_AGENT_RESERVATION_CONFIRM_FIELDS == ("confirmation", "idempotencyKey")
-    assert IDENTITY_AGENT_MANDATE_REASON_CODES[-1] == "confirmation_required"
-    assert IDENTITY_AGENT_RESERVATION_COMMIT_FIELDS[-1] == "confirmation"
+    assert IDENTITY_AGENT_MANDATE_REASON_CODES[-6] == "confirmation_required"
+    assert "confirmation" in IDENTITY_AGENT_RESERVATION_COMMIT_FIELDS
     assert IDENTITY_AGENT_MANDATE_CREATE_FIELDS[-1] == "confirmation"
     assert IdentityAgentErrorCode.MANDATE_CONFIRMATION_INVALID == (
         "identity.agent_mandate.confirmation_invalid"

@@ -247,7 +247,7 @@ def test_create_mandate_sends_string_limits(client_factory):
     transport, client = client_factory(ok(mandate(), code="identity.agent_mandate.created"))
     created = client.identity().agent_mandates.create(
         subject={"type": "account", "id": "customer-test-42"},
-        agent={"issuerId": "agent.example", "actorId": "assistant-01"},
+        agent={"issuerId": "agent.example"},
         limits={
             "perTransactionMax": "50000",
             "totalMax": "200000",
@@ -270,7 +270,31 @@ def test_create_mandate_sends_string_limits(client_factory):
     }
     assert body["validUntil"] == "2027-01-08T00:00:00.000Z"
     assert body["subject"] == {"type": "account", "id": "customer-test-42"}
+    assert body["agent"] == {"issuerId": "agent.example"}
     assert request.header("Idempotency-Key") is None
+    # A mandate created earlier with an actor still reads it.
+    assert created["agent"]["actorId"] == "assistant-01"
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [
+        {"issuerId": "agent.example", "actorId": "assistant-secret-01"},
+        {"issuerId": "agent.example", "actor_id": "assistant-secret-01"},
+        {"issuerId": "agent.example", "actorId": None},
+    ],
+)
+@pytest.mark.parametrize("operation", ["create", "create_confirmation_challenge"])
+def test_create_mandate_refuses_agent_actor_id_naming_the_field(client_factory, agent, operation):
+    transport, client = client_factory()
+    with pytest.raises(ConfigurationError) as caught:
+        getattr(client.identity().agent_mandates, operation)({**VALID_MANDATE, "agent": agent})
+    assert str(caught.value) == (
+        "agent.actorId is not supported: a mandate is granted to the publisher's agent "
+        "(agent.issuerId)."
+    )
+    assert "assistant-secret-01" not in str(caught.value)
+    assert transport.requests_to("/identity/") == []
 
 
 VALID_MANDATE = {
@@ -562,8 +586,8 @@ def test_commit_and_release_reservation_post_to_the_reservation_routes(client_fa
         (
             "commit",
             RESERVATION_ID,
-            {"idempotencyKey": "commit-test-0007", "currency": "TRY"},
-            "does not accept currency",
+            {"idempotencyKey": "commit-test-0007", "merchantId": "m_1"},
+            "does not accept merchantId",
         ),
         (
             "release",
@@ -789,12 +813,21 @@ def test_create_mandate_refuses_bad_scope_fields(client_factory, change, message
 
 
 def test_action_catalog_constants():
-    assert IDENTITY_AGENT_ACTION_CATALOG_VERSION == 1
-    assert len(IDENTITY_AGENT_ACTION_FAMILIES) == 13
-    assert len(IDENTITY_AGENT_ACTIONS) == 70
-    assert len(set(IDENTITY_AGENT_ACTIONS)) == 70
+    assert IDENTITY_AGENT_ACTION_CATALOG_VERSION == 2
+    assert len(IDENTITY_AGENT_ACTION_FAMILIES) == 14
+    assert IDENTITY_AGENT_ACTION_FAMILIES[-1] == "auth"
+    assert len(IDENTITY_AGENT_ACTIONS) == 76
+    assert len(set(IDENTITY_AGENT_ACTIONS)) == 76
     assert IDENTITY_AGENT_ACTIONS[0] == "account.balance_read"
-    assert IDENTITY_AGENT_ACTIONS[-1] == "support.document_request"
+    assert IDENTITY_AGENT_ACTIONS[69] == "support.document_request"
+    assert IDENTITY_AGENT_ACTIONS[70:] == (
+        "auth.login",
+        "auth.token_refresh",
+        "auth.logout",
+        "auth.signup",
+        "auth.password_reset",
+        "auth.session_list",
+    )
     for code in IDENTITY_AGENT_ACTIONS:
         assert code.split(".")[0] in IDENTITY_AGENT_ACTION_FAMILIES, code
     assert IDENTITY_AGENT_ACTION_NATURES == (
@@ -802,6 +835,7 @@ def test_action_catalog_constants():
         "commitment",
         "setting_change",
         "data_read",
+        "access",
     )
     assert IDENTITY_AGENT_ACTION_LIMIT_FORMS == ("amount", "count", "data_scope", "allow_list")
     assert IDENTITY_AGENT_ACTION_RISKS == ("low", "medium", "high")
