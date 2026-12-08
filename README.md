@@ -516,9 +516,154 @@ evidence = client.identity().agents.verify(
 
 - Only an HTTP message signature is accepted as proof; `agentProof.botTrust` is refused before sending. An agent that cannot be verified is an answer (`verification_failed` or `none`), not an exception.
 - The idempotency key is a body field (`idempotencyKey`, 8-128 characters), not a header. The same key returns the first answer (`replayed: true`) and never debits a mandate twice; the same key with another request is 409 `identity.agent_verify.idempotency_conflict`.
-- Amounts and limits are minor-unit strings (`"12500"`); `mandate_id` needs `amount`, and `amount` goes with `currency`.
+- Amounts and limits are minor-unit strings (`"12500"`); `mandate_id` needs `amount` unless `action` is given, and `amount` goes with `currency`.
 - `proof.token` and the mandate's `documentJws` are returned only when `proof.verifiable` / `documentVerifiable` is true.
-- Mandates: `agent_mandates.get(mandate_id)`, `list(status=..., limit=..., cursor=...)` (a `Page`), `iterate()`, `revoke(mandate_id, reason=...)`. A mandate that is not found (or not yours) raises `ApiError` with `status_code` 404 and code `IdentityAgentErrorCode.MANDATE_NOT_FOUND`.
+- Mandates: `agent_mandates.get(mandate_id)`, `list(status=..., limit=..., cursor=...)` (a `Page`), `iterate()`, `revoke(mandate_id, reason=...)`. A mandate that is not found (or not yours) answers HTTP 404 and raises `ApiError` with `status_code` 404 and code `IdentityAgentErrorCode.MANDATE_NOT_FOUND`.
+
+#### Action scope and two-step reservation
+
+A mandate can name what the agent may do (`actions`, codes of the action catalog such as `transfer.fast` or your own `custom:<name>`), which tools it may call (`tools`), on which host (`audience`), how much per time window (`velocity`) and above which amount the user must confirm (`confirmationAbove`). A mandate without these fields behaves as before.
+
+With `reserve=True`, `agents.verify()` holds the amount instead of debiting it. Run your tool, then confirm the hold with `commit_reservation()`, or give it back with `release_reservation()` when the tool failed or your own rule refused. A hold that is neither confirmed nor released is given back when it expires.
+
+```python
+from lunixi.identity import arguments_digest
+
+mandate = client.identity().agent_mandates.create(
+    subject={"type": "account", "id": "customer-001"},
+    agent={"issuerId": "agent.example"},
+    limits={"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY"},
+    valid_until="2027-01-08T00:00:00Z",
+    actions=[
+        {"code": "transfer.fast", "limits": {"perTransactionMax": "25000",
+                                             "allowList": {"recipientRefs": ["TR000000000000000000000001"]}}},
+        {"code": "account.transactions_read", "limits": {"dataScope": {"lookbackDays": 90}}},
+    ],
+    tools=["create_transfer", "read_transactions"],
+    velocity=[{"windowSeconds": 86400, "maxAmount": "100000", "maxCount": 10}],
+    confirmation_above="20000",
+)
+
+# Per tool call: bind the hold to the exact arguments.
+args = {"amount": "12500", "currency": "TRY", "recipient": "TR000000000000000000000001"}
+digest = arguments_digest(args)                     # "sha256:..."
+agents = client.identity().agents
+evidence = agents.verify(
+    agent_proof={"httpSignature": http_signature}, surface="mcp", idempotency_key="transfer-001-verify",
+    mandate_id=mandate["id"], amount=args["amount"], currency=args["currency"], subject_ref="customer-001",
+    action="transfer.fast", arguments_digest=digest,
+    context={"toolName": "create_transfer", "recipientRef": args["recipient"]},
+    reserve=True, reserve_ttl_seconds=120,
+)
+hold = evidence.get("mandateReservation") or {}    # performed, outcome, reservationId, expiresAt, ...
+# "performed" only says the mandate was asked: the amount is held when "outcome" is "allowed".
+held = hold.get("performed") is True and hold.get("outcome") == "allowed"
+
+# Your own rule decides; the evidence never starts or stops a payment.
+if held:
+    if not my_rule_allows(evidence):
+        agents.release_reservation(hold["reservationId"], idempotency_key="transfer-001-release")
+    else:
+        try:
+            create_transfer(args)
+        except Exception:
+            agents.release_reservation(hold["reservationId"], idempotency_key="transfer-001-release")
+            raise
+        agents.commit_reservation(hold["reservationId"], amount=args["amount"],
+                                  arguments_digest=digest, idempotency_key="transfer-001-commit")
+```
+
+- `reserve` and `consume` cannot both be true; `reserve_ttl_seconds` (10-900, default 300) only with `reserve=True`. `context` also accepts `accountRef`, `lookbackDays` (0-3660), `instrumentRef` and `institutionRef`.
+- `commit_reservation()` needs the same `amount` and `argumentsDigest` as the hold. A hold that can no longer be confirmed or released is an answer (`applied: False` with `outcome`), not an exception. A reservation that is not found answers HTTP 404 (`IdentityAgentErrorCode.RESERVATION_NOT_FOUND`).
+- `arguments_digest(value)` is SHA-256 over canonical JSON (RFC 8785) of the value. Numbers must be whole and within ±9007199254740991 (a float such as `1.0` counts as the integer `1`; `True` / `False` stay booleans): pass amounts and decimals as strings, a fraction or a `Decimal` raises `ConfigurationError`.
+- `IDENTITY_AGENT_ACTIONS` lists the 70 action codes of catalog version `IDENTITY_AGENT_ACTION_CATALOG_VERSION` (1), grouped by `IDENTITY_AGENT_ACTION_FAMILIES`. Codes outside the list are accepted; give their `attributes` (`nature`, `limitForms`, `risk`, `reversible`) in the mandate, otherwise the most cautious ones apply.
+
+#### Request body bound to the signature
+
+When the agent's signature covers `content-digest`, forward the request's `Content-Digest` header and the digest of the body you received; the body itself is never sent.
+
+```python
+from lunixi.identity import content_digest
+
+raw_body = request.get_data()                      # exactly as received, before parsing
+evidence = client.identity().agents.verify(
+    agent_proof={"httpSignature": {
+        "signature": signature, "signatureInput": signature_input, "signatureAgent": signature_agent,
+        "method": "POST", "authority": "shop.example.com", "path": "/mcp",
+        "contentDigest": request.headers["Content-Digest"],   # the header, as received
+        "bodyDigest": content_digest(raw_body),               # "sha-256=:...:"
+    }},
+    surface="mcp",
+    idempotency_key="order-42-attempt-1",
+)
+# evidence["bodyBound"]: True when the agent's signature covers this exact body.
+```
+
+`content_digest(body)` hashes a `str` as UTF-8 and `bytes` / `bytearray` / `memoryview` as they are (`sha-256` by default, `"sha-512"` as the second argument); anything else raises `ConfigurationError`. When the body does not match, `agent.reasonCodes` carries one of `IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES`.
+
+#### User confirmation with a passkey
+
+A mandate can ask for the user's own confirmation (`requiresConfirmation` on an action, `confirmationAbove`). The user confirms with a passkey on your domain; Lunixi verifies the assertion against the public key you registered.
+
+```python
+# 1. Once per passkey: after the user created a passkey on your page, register its public key.
+client.identity().agent_confirmation_keys.register(
+    subject={"type": "account", "id": "customer-001"},
+    credential_id=credential_id,       # the passkey's rawId, base64url
+    public_key=public_jwk,             # e.g. {"kty": "EC", "crv": "P-256", "x": ..., "y": ...}
+    algorithm="ES256",                 # ES256 | RS256 | EdDSA
+    rp_id="shop.example.com",          # one of your registered domains
+)
+
+# 2. A hold that needs the user's confirmation: a single-use challenge (5 minutes).
+challenge = client.identity().agents.create_reservation_confirmation_challenge(reservation_id)
+
+# 3. Your page runs the passkey prompt (navigator.credentials.get) with challenge["challenge"]
+#    and posts the assertion back (rawId, clientDataJSON, authenticatorData, signature; base64url).
+
+# 4. Confirm the hold with the assertion BEFORE your tool runs. The hold stays open.
+agents = client.identity().agents
+confirmed = agents.confirm_reservation(
+    reservation_id,
+    idempotency_key="transfer-001-confirm",
+    confirmation={
+        "type": "webauthn", "challengeId": challenge["challengeId"],
+        "credentialId": assertion["rawId"], "clientDataJSON": assertion["clientDataJSON"],
+        "authenticatorData": assertion["authenticatorData"], "signature": assertion["signature"],
+    },
+)
+if confirmed["outcome"] != "confirmed":           # confirmation_invalid (confirmed["confirmationReason"]), reservation_expired, ...
+    agents.release_reservation(reservation_id, idempotency_key="transfer-001-release")
+else:
+    # 5. Your tool, then commit (no assertion needed any more); release when the tool fails.
+    try:
+        create_transfer(args)
+    except Exception:
+        agents.release_reservation(reservation_id, idempotency_key="transfer-001-release")
+        raise
+    agents.commit_reservation(reservation_id, amount="12500", arguments_digest=digest,
+                              idempotency_key="transfer-001-commit")
+```
+
+- The challenge is bound to the hold (amount, currency, action and arguments digest). `confirm_reservation()` answers `confirmed` (`userConfirmed: True`; a hold confirmed before answers `confirmed` with `applied: False`), `confirmation_invalid` with `confirmationReason` (see `IDENTITY_AGENT_CONFIRMATION_REASON_CODES`), `reservation_expired`, `reservation_committed` or `reservation_released`; the hold stays open and can still be released (the amount comes back). Every step answer (confirm, commit, release) carries `userConfirmed`.
+- A commit of a hold that asks for confirmation and was not confirmed answers `confirmation_required` and the hold stays open; `commit_reservation()` also still accepts `confirmation` directly (verified at commit, after your tool ran). A one-step debit (`consume`) of such a mandate is refused with `confirmation_required`. `agent.mandate.userConfirmed` in the verification evidence is true when the mandate itself was confirmed with a passkey.
+- A mandate can be confirmed when it is created: `agent_mandates.create_confirmation_challenge(body)` with the exact body you are about to send, then `agent_mandates.create({**body, "confirmation": ...})`. A confirmation that is not accepted raises `ApiError` 400 `IdentityAgentErrorCode.MANDATE_CONFIRMATION_INVALID`. The mandate then reads `userConfirmation: {"method": "passkey", "confirmed": True, "confirmedAt": ..., "credentialIdHash": ...}`.
+- `agent_confirmation_keys.list(subject=..., status=..., limit=..., cursor=...)` (the customer id travels in the body) and `revoke(key_id)`. Lunixi does not check attestation.
+- `agent_mandates.list_reservations(mandate_id, status=..., limit=..., cursor=...)` lists the holds of a mandate with their state.
+- A mandate limited to one agent actor (`agent.actorId`) refuses a call that does not present that actor (`agent_mismatch`). After a customer's data is erased, a mandate's `subject.hash` is `None` and `subjectErasedAt` is set.
+
+#### Agent policy and verification records
+
+If you chose an agent policy in the panel (`strict`, `balanced` or `observe`), `agents.verify()` answers `recommendation` (`decision` `allow`, `deny` or `require_confirmation`, `reasonCodes`, `policy`, `policyVersion`; under `observe` the decision is always `allow` and `wouldDecide` says what `strict` would recommend). It is advice about this agent call: it never starts or stops a payment, it is not a fraud decision, and Lunixi does not act on it (a hold made by the call stays held until you commit or release it). Your own rule decides.
+
+```python
+agents = client.identity().agents
+policy = agents.get_policy()              # {"policy": None | {...}, "history": [...]}; read only
+page = agents.list_verifications(recommendation="deny", created_from="2026-12-01T00:00:00Z", limit=50)
+record = agents.get_verification(page.items[0]["verificationId"])
+```
+
+`list_verifications()` filters: `classification`, `mandate_id`, `action`, `recommendation`, `created_from`, `created_to` (inclusive), `limit` (1-100), `cursor`. A record holds ids, the classification, reason codes and the mandate, hold and recommendation outcomes, never signature headers or customer references. A record that is not yours raises `ApiError` 404 `IdentityAgentErrorCode.VERIFICATION_NOT_FOUND`.
 
 ## Marketplace (sub-dealers)
 

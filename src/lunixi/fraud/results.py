@@ -12,7 +12,38 @@ from typing import Any, List, Mapping, Optional
 
 from .taxonomy import Decision
 
-__all__ = ["FraudDecision", "EventResult", "EventBatchResult"]
+__all__ = ["FraudDecision", "FraudDecisionWarning", "EventResult", "EventBatchResult"]
+
+
+class FraudDecisionWarning:
+    """A request field that was missing and weakens detection.
+
+    Informational only: a warning never changes the decision. New codes and
+    families may be added; ignore unknown ones.
+
+    Attributes:
+        code: See :data:`~lunixi.fraud.decision_warning_values.FRAUD_DECISION_WARNING_CODES`
+            (today ``field_missing``).
+        field: Request field path, e.g. ``device.ipAddress``.
+        affects: Check family that is weaker without the field (see
+            :data:`~lunixi.fraud.decision_warning_values.FRAUD_DECISION_WARNING_AFFECTS`).
+        raw: The whole decoded warning.
+    """
+
+    __slots__ = ("code", "field", "affects", "raw")
+
+    def __init__(self, payload: Any) -> None:
+        data: Mapping[str, Any] = payload if isinstance(payload, Mapping) else {}
+        self.code: str = _string(data, "code") or ""
+        self.field: str = _string(data, "field") or ""
+        self.affects: str = _string(data, "affects") or ""
+        self.raw: Mapping[str, Any] = data
+
+    def __repr__(self) -> str:  # pragma: no cover - formatting only
+        return (
+            f"FraudDecisionWarning(code={self.code!r}, field={self.field!r}, "
+            f"affects={self.affects!r})"
+        )
 
 
 class FraudDecision:
@@ -26,10 +57,22 @@ class FraudDecision:
         reasons: Reason codes behind the decision.
         trace_id: Identifier of the stored decision log — the value you pass
             to :meth:`~lunixi.fraud.fraud_client.FraudDecisionsClient.get`.
+        warnings: Request fields that were missing and the check family that
+            is weaker without each (:class:`FraudDecisionWarning`); empty when
+            nothing is missing. Informational only: a warning never changes the
+            decision.
         raw: The whole decoded payload.
     """
 
-    __slots__ = ("decision", "risk_score", "reasons", "trace_id", "decision_request_id", "raw")
+    __slots__ = (
+        "decision",
+        "risk_score",
+        "reasons",
+        "trace_id",
+        "decision_request_id",
+        "warnings",
+        "raw",
+    )
 
     def __init__(self, payload: Any) -> None:
         data: Mapping[str, Any] = payload if isinstance(payload, Mapping) else {}
@@ -38,6 +81,12 @@ class FraudDecision:
         self.reasons: List[str] = _string_list(data, "reasons", "reasonCodes")
         self.trace_id: Optional[str] = _string(data, "traceId")
         self.decision_request_id: Optional[str] = _string(data, "decisionRequestId")
+        rows = data.get("warnings")
+        self.warnings: List[FraudDecisionWarning] = (
+            [FraudDecisionWarning(row) for row in rows if isinstance(row, Mapping)]
+            if isinstance(rows, list)
+            else []
+        )
         self.raw: Mapping[str, Any] = data
 
     @property

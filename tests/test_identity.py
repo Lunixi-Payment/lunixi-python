@@ -30,6 +30,7 @@ def test_routes_are_bearer_only_under_identity(client_factory):
         "/api/v1/identity/live-sessions",
         "/api/v1/identity/agents/",
         "/api/v1/identity/agent-mandates",
+        "/api/v1/identity/agent-confirmation-keys",
     )
     for name, route in IDENTITY_ROUTES.items():
         assert route["stepUp"] is False, name

@@ -15,8 +15,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "_common"))
 
 from bootstrap import build_client  # noqa: E402
 
-from lunixi import Channel, OperationKind, Stage, Surface  # noqa: E402
-from lunixi import INTEGRATION_MODE_STANDALONE, ProductContext  # noqa: E402
+from lunixi import (  # noqa: E402
+    INTEGRATION_MODE_STANDALONE,
+    Channel,
+    OperationKind,
+    ProductContext,
+    Stage,
+    Surface,
+)
 
 
 def main() -> int:

@@ -90,6 +90,9 @@ class TestClosedDictionaries:
         [
             ("channel", Channel.MERCHANT_FORM),
             ("channel", Channel.STANDALONE_API),
+            ("channel", Channel.CARD_PRESENT),
+            ("operation_kind", OperationKind.POS_SALE),
+            ("operation_kind", OperationKind.POS_UNMATCHED_REFUND),
             ("surface", Surface.FORM_GATE),
             ("stage", Stage.PRE_AUTHORIZATION),
             ("operation_kind", OperationKind.W2W_TRANSFER),
@@ -123,6 +126,69 @@ class TestClosedDictionaries:
     def test_a_non_declarable_value_fails_locally(self, field, value):
         with pytest.raises(ConfigurationError, match=field):
             to_evaluate_body({field: value})
+
+
+class TestPointOfSale:
+    POINT_OF_SALE = {
+        "terminalId": "T-0042",
+        "terminalLocation": {"country": "TR", "city": "Istanbul"},
+        "entryMode": "contactless",
+        "cardholderVerification": "none",
+        "original": {"paymentId": "pay_1", "amount": "125000", "currency": "TRY"},
+    }
+
+    def test_point_of_sale_is_sent_as_is_with_the_card_present_channel(self):
+        body = to_evaluate_body(
+            {
+                "channel": Channel.CARD_PRESENT,
+                "operation_kind": OperationKind.POS_REFUND,
+                "payment": {"amount": "125000", "currency": "TRY", "cardFingerprint": "fp_abc"},
+                "point_of_sale": self.POINT_OF_SALE,
+            }
+        )
+        assert body["channel"] == "card_present"
+        assert body["pointOfSale"] == self.POINT_OF_SALE
+        assert (
+            to_evaluate_body({"pointOfSale": self.POINT_OF_SALE})["pointOfSale"]
+            == self.POINT_OF_SALE
+        )
+
+    def test_a_value_outside_a_dictionary_is_left_to_the_service(self):
+        # The service drops it and the decision still runs; the SDK must not fail the payment.
+        assert to_evaluate_body({"point_of_sale": {"entryMode": "fallback_swipe"}})
+
+    @pytest.mark.parametrize(
+        "point_of_sale",
+        [
+            {"cardNumber": "4111"},
+            {"terminalLocation": {"street": "x"}},
+            {"original": {"pan": "x"}},
+            {"terminalLocation": "TR"},
+            "T-1",
+        ],
+    )
+    def test_an_unknown_key_fails_locally(self, point_of_sale):
+        with pytest.raises(ConfigurationError, match="point_of_sale"):
+            to_evaluate_body({"point_of_sale": point_of_sale})
+
+    def test_card_present_values_match_the_gateway(self):
+        from lunixi.fraud import (
+            CARD_PRESENT_CHANNEL,
+            POS_CASHIER_EVENT_TYPES,
+            POS_CONTEXT_EVENT_TYPES,
+            POS_OPERATION_KINDS,
+            POS_SETTLEMENT_EVENT_TYPE,
+            POS_TERMINAL_EVENT_TYPES,
+        )
+
+        assert CARD_PRESENT_CHANNEL == Channel.CARD_PRESENT
+        assert len(POS_CONTEXT_EVENT_TYPES) == 11
+        assert POS_CONTEXT_EVENT_TYPES == (
+            *POS_TERMINAL_EVENT_TYPES,
+            *POS_CASHIER_EVENT_TYPES,
+            POS_SETTLEMENT_EVENT_TYPE,
+        )
+        assert all(kind.startswith("pos_") for kind in POS_OPERATION_KINDS)
 
 
 class TestBoundedStrings:

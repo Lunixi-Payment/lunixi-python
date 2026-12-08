@@ -80,11 +80,12 @@ from .fraud.fraud_client import (
     FraudClient,
     FraudDecisionsClient,
     FraudEventsClient,
+    FraudHistoryImportsClient,
     FraudNamedListsClient,
     FraudUkClaimsClient,
 )
 from .fraud.fraud_events import FRAUD_EVENT_TYPES, FraudEvents
-from .fraud.results import EventBatchResult, EventResult, FraudDecision
+from .fraud.results import EventBatchResult, EventResult, FraudDecision, FraudDecisionWarning
 from .fraud.taxonomy import (
     INTEGRATION_MODE_STANDALONE,
     AuthMode,
@@ -98,10 +99,13 @@ from .fraud.taxonomy import (
 from .http.envelope import Page, data_of, is_success, items_of, page_info_of
 from .http.transport import HttpResponse, HttpTransport, TransportError, UrllibTransport
 from .identity import (
+    IdentityAgentConfirmationKeysClient,
     IdentityAgentErrorCode,
     IdentityAgentMandatesClient,
     IdentityAgentsClient,
     IdentityClient,
+    arguments_digest,
+    content_digest,
     identity_link_reasons,
     is_identity_device_shared,
 )
@@ -421,6 +425,9 @@ __all__ = [
     "IdentityAgentsClient",
     "IdentityAgentMandatesClient",
     "IdentityAgentErrorCode",
+    "IdentityAgentConfirmationKeysClient",
+    "arguments_digest",
+    "content_digest",
     "is_identity_device_shared",
     "identity_link_reasons",
     "MarketplaceClient",
@@ -448,9 +455,11 @@ __all__ = [
     "FraudClient",
     "FraudDecisionsClient",
     "FraudEventsClient",
+    "FraudHistoryImportsClient",
     "FraudNamedListsClient",
     "FraudUkClaimsClient",
     "FraudDecision",
+    "FraudDecisionWarning",
     "EventResult",
     "EventBatchResult",
     "EVENT_BATCH_LIMIT",

@@ -198,10 +198,10 @@ class TestTaxonomyCompleteness:
         assert len(values) == len(set(values))
 
     def test_the_counts_match_the_published_dictionaries(self):
-        assert len(CHANNEL_VALUES) == 2
+        assert len(CHANNEL_VALUES) == 3
         assert len(SURFACE_VALUES) == 4
         assert len(STAGE_VALUES) == 5
-        assert len(OPERATION_KIND_VALUES) == 14
+        assert len(OPERATION_KIND_VALUES) == 20
         assert len(AUTH_MODE_VALUES) == 2
         assert len(PRODUCT_CONTEXT_VALUES) == 4
         assert len(DECISION_VALUES) == 4

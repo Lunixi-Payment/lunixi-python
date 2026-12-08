@@ -44,10 +44,14 @@ class Channel:
     NOT declarable from outside. Declaring one would be a way to trigger flows
     bound to a platform channel, so the gateway answers 400
     (``FRAUD_CHANNEL_NOT_DECLARABLE``).
+
+    ``CARD_PRESENT`` is a physical POS transaction; its terminal details travel
+    in ``point_of_sale``.
     """
 
     MERCHANT_FORM = "merchant_form"
     STANDALONE_API = "standalone_api"
+    CARD_PRESENT = "card_present"
 
 
 class Surface:
@@ -86,6 +90,13 @@ class OperationKind:
     BANK_TRANSFER_TOPUP = "bank_transfer_topup"
     OUTBOUND_TRANSFER = "outbound_transfer"
     INBOUND_TRANSFER = "inbound_transfer"
+    # Card-present (physical POS).
+    POS_SALE = "pos_sale"
+    POS_PREAUTH = "pos_preauth"
+    POS_PREAUTH_CLOSE = "pos_preauth_close"
+    POS_VOID = "pos_void"
+    POS_REFUND = "pos_refund"
+    POS_UNMATCHED_REFUND = "pos_unmatched_refund"
 
 
 class AuthMode:
@@ -132,7 +143,11 @@ class Decision:
 #: a 400 — the other value belongs to the platform's internal senders.
 INTEGRATION_MODE_STANDALONE = "standalone"
 
-CHANNEL_VALUES: Tuple[str, ...] = (Channel.MERCHANT_FORM, Channel.STANDALONE_API)
+CHANNEL_VALUES: Tuple[str, ...] = (
+    Channel.MERCHANT_FORM,
+    Channel.STANDALONE_API,
+    Channel.CARD_PRESENT,
+)
 SURFACE_VALUES: Tuple[str, ...] = (
     Surface.FORM_GATE,
     Surface.TRANSACTION,
@@ -161,6 +176,12 @@ OPERATION_KIND_VALUES: Tuple[str, ...] = (
     OperationKind.BANK_TRANSFER_TOPUP,
     OperationKind.OUTBOUND_TRANSFER,
     OperationKind.INBOUND_TRANSFER,
+    OperationKind.POS_SALE,
+    OperationKind.POS_PREAUTH,
+    OperationKind.POS_PREAUTH_CLOSE,
+    OperationKind.POS_VOID,
+    OperationKind.POS_REFUND,
+    OperationKind.POS_UNMATCHED_REFUND,
 )
 AUTH_MODE_VALUES: Tuple[str, ...] = (AuthMode.TWO_D, AuthMode.THREE_D)
 PRODUCT_CONTEXT_VALUES: Tuple[str, ...] = (

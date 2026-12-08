@@ -1,15 +1,47 @@
-"""The fraud surface: decisions, decision logs, event ingest, UK APP claims and named lists."""
+"""The fraud surface: decisions, decision logs, event ingest, UK APP claims, named lists and
+history import."""
 
+from .card_present_values import (
+    CARD_PRESENT_CHANNEL,
+    POINT_OF_SALE_FIELDS,
+    POINT_OF_SALE_LOCATION_FIELDS,
+    POINT_OF_SALE_ORIGINAL_FIELDS,
+    POS_CARD_TYPES,
+    POS_CARDHOLDER_VERIFICATIONS,
+    POS_CASHIER_EVENT_TYPES,
+    POS_CONTEXT_EVENT_TYPES,
+    POS_ENTRY_MODES,
+    POS_EVENT_FIELDS,
+    POS_OPERATION_KINDS,
+    POS_PAYMENT_INSTRUMENTS,
+    POS_SETTLEMENT_EVENT_TYPE,
+    POS_SETTLEMENT_FIELDS,
+    POS_TERMINAL_EVENT_TYPES,
+)
+from .decision_warning_values import FRAUD_DECISION_WARNING_AFFECTS, FRAUD_DECISION_WARNING_CODES
 from .evaluate_request import ALLOWED_FIELDS, FIELD_MAP, to_evaluate_body
 from .fraud_client import (
     EVENT_BATCH_LIMIT,
     FraudClient,
     FraudDecisionsClient,
     FraudEventsClient,
+    FraudHistoryImportsClient,
     FraudNamedListsClient,
     FraudUkClaimsClient,
 )
 from .fraud_events import FRAUD_EVENT_TYPES, FraudEvents
+from .history_import_values import (
+    HISTORY_IMPORT_CREATE_FIELDS,
+    HISTORY_IMPORT_CUSTOMER_PROFILE_FIELDS,
+    HISTORY_IMPORT_KINDS,
+    HISTORY_IMPORT_LABEL_FIELDS,
+    HISTORY_IMPORT_LABEL_OUTCOMES,
+    HISTORY_IMPORT_LIMITS,
+    HISTORY_IMPORT_LIST_ENTRY_FIELDS,
+    HISTORY_IMPORT_LIST_TYPES,
+    HISTORY_IMPORT_STATUSES,
+    HISTORY_IMPORT_TIMESTAMP_PATTERN,
+)
 from .named_list_values import (
     NAMED_LIST_CREATE_FIELDS,
     NAMED_LIST_ITEM_FIELDS,
@@ -25,7 +57,7 @@ from .named_list_values import (
     NAMED_LIST_UPDATE_FIELDS,
     NAMED_LIST_VALUE_KINDS,
 )
-from .results import EventBatchResult, EventResult, FraudDecision
+from .results import EventBatchResult, EventResult, FraudDecision, FraudDecisionWarning
 from .taxonomy import (
     AUTH_MODE_VALUES,
     CHANNEL_VALUES,
@@ -65,8 +97,36 @@ __all__ = [
     "FraudClient",
     "FraudDecisionsClient",
     "FraudEventsClient",
+    "FraudHistoryImportsClient",
     "FraudNamedListsClient",
     "FraudUkClaimsClient",
+    "FRAUD_DECISION_WARNING_AFFECTS",
+    "FRAUD_DECISION_WARNING_CODES",
+    "CARD_PRESENT_CHANNEL",
+    "POINT_OF_SALE_FIELDS",
+    "POINT_OF_SALE_LOCATION_FIELDS",
+    "POINT_OF_SALE_ORIGINAL_FIELDS",
+    "POS_CARD_TYPES",
+    "POS_CARDHOLDER_VERIFICATIONS",
+    "POS_CASHIER_EVENT_TYPES",
+    "POS_CONTEXT_EVENT_TYPES",
+    "POS_ENTRY_MODES",
+    "POS_EVENT_FIELDS",
+    "POS_OPERATION_KINDS",
+    "POS_PAYMENT_INSTRUMENTS",
+    "POS_SETTLEMENT_EVENT_TYPE",
+    "POS_SETTLEMENT_FIELDS",
+    "POS_TERMINAL_EVENT_TYPES",
+    "HISTORY_IMPORT_CREATE_FIELDS",
+    "HISTORY_IMPORT_CUSTOMER_PROFILE_FIELDS",
+    "HISTORY_IMPORT_KINDS",
+    "HISTORY_IMPORT_LABEL_FIELDS",
+    "HISTORY_IMPORT_LABEL_OUTCOMES",
+    "HISTORY_IMPORT_LIMITS",
+    "HISTORY_IMPORT_LIST_ENTRY_FIELDS",
+    "HISTORY_IMPORT_LIST_TYPES",
+    "HISTORY_IMPORT_STATUSES",
+    "HISTORY_IMPORT_TIMESTAMP_PATTERN",
     "NAMED_LIST_CREATE_FIELDS",
     "NAMED_LIST_ITEM_FIELDS",
     "NAMED_LIST_ITEM_REASONS",
@@ -85,6 +145,7 @@ __all__ = [
     "EventBatchResult",
     "EventResult",
     "FraudDecision",
+    "FraudDecisionWarning",
     "AuthMode",
     "Channel",
     "Decision",

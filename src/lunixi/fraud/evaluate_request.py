@@ -20,6 +20,11 @@ from __future__ import annotations
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from ..errors import ConfigurationError
+from .card_present_values import (
+    POINT_OF_SALE_FIELDS,
+    POINT_OF_SALE_LOCATION_FIELDS,
+    POINT_OF_SALE_ORIGINAL_FIELDS,
+)
 from .taxonomy import (
     AUTH_MODE_VALUES,
     CHANNEL_VALUES,
@@ -70,6 +75,7 @@ FIELD_MAP: Dict[str, str] = {
     "bill_payment": "billPayment",
     "loan_application": "loanApplication",
     "payout": "payout",
+    "point_of_sale": "pointOfSale",
     "customer": "customer",
     "device": "device",
     "session": "session",
@@ -150,6 +156,7 @@ def to_evaluate_body(request: Mapping[str, Any]) -> Dict[str, Any]:
     )
     _assert_bounded_string(normalized.get("subject_id"), "subject_id", SUBJECT_ID_MAX_LENGTH)
     _assert_sub_merchant_ref(normalized.get("sub_merchant_ref"))
+    _assert_point_of_sale(normalized.get("point_of_sale"))
 
     body: Dict[str, Any] = {}
     for python_name, wire_name in FIELD_MAP.items():
@@ -194,3 +201,36 @@ def _assert_sub_merchant_ref(value: Optional[Any]) -> None:
             "Fraud request field 'sub_merchant_ref' must hold letters, digits and "
             ". _ : @ - only (1-180 characters)."
         )
+
+
+def _assert_keys(value: Any, path: str, allowed: Tuple[str, ...]) -> None:
+    if not isinstance(value, Mapping):
+        raise ConfigurationError(f"Fraud request field '{path}' must be a mapping.")
+    unknown = sorted(str(key) for key in value if key not in allowed)
+    if unknown:
+        raise ConfigurationError(
+            "Unknown key(s) in '{}': {}. Allowed: {}. Never send a card number, track "
+            "data, PIN or CVV; identify the card with payment.cardFingerprint.".format(
+                path, ", ".join(unknown), ", ".join(allowed)
+            )
+        )
+
+
+def _assert_point_of_sale(value: Any) -> None:
+    """Checks the key set of ``point_of_sale`` (wire camelCase keys).
+
+    Values are not checked: the service drops a value outside a dictionary and
+    the decision still runs, so a terminal's unexpected value must not turn
+    into a failed payment here. An unknown key is a programming error, and
+    rejecting it also keeps raw card data out of the request.
+    """
+    if value is None:
+        return
+    _assert_keys(value, "point_of_sale", POINT_OF_SALE_FIELDS)
+    for key, allowed in (
+        ("terminalLocation", POINT_OF_SALE_LOCATION_FIELDS),
+        ("original", POINT_OF_SALE_ORIGINAL_FIELDS),
+    ):
+        nested = value.get(key)
+        if nested is not None:
+            _assert_keys(nested, f"point_of_sale.{key}", allowed)

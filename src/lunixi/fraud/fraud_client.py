@@ -30,6 +30,15 @@ from ..errors import ConfigurationError
 from ..http.envelope import Page, data_of
 from ..http.transport import encode_path_segment
 from .evaluate_request import to_evaluate_body
+from .history_import_request import (
+    batch_spec,
+    to_batch_body,
+    to_batch_seq,
+    to_job_id,
+    to_list_query,
+    to_rejections_query,
+)
+from .history_import_request import to_create_body as to_history_import_body
 from .named_list_request import (
     to_add_items_body,
     to_create_body,
@@ -46,6 +55,8 @@ __all__ = [
     "FraudEventsClient",
     "FraudDecisionsClient",
     "FraudUkClaimsClient",
+    "FraudNamedListsClient",
+    "FraudHistoryImportsClient",
     "EVENT_BATCH_LIMIT",
 ]
 
@@ -378,6 +389,255 @@ class FraudNamedListsClient:
         )
 
 
+_IMPORT_ACTOR = "the person in your organization running the import"
+_UPLOAD_COUNTERS = ("received", "inserted", "deduplicated", "rejected")
+
+
+class FraudHistoryImportsClient:
+    """History import: past events, outcome labels, list entries and customer profiles.
+
+    Send up to 13 months of history before going live, so customer history,
+    amount rules and outcome-based checks work from the first decision.
+    Imported rows are not billed and raise no alerts.
+
+    Writes need the ``fraud:override`` permission and ``actor_id`` (sent as
+    ``X-Actor-Id``: the person in your organization running the import); reads
+    need ``fraud:view_decisions``. A batch is identified by kind + ``batchSeq``;
+    sending the same batch again returns the stored result (``replayed: True``).
+    A bad row is rejected with a code (``rejections``), the rest of the batch is
+    kept.
+    """
+
+    def __init__(self, api: ApiClient) -> None:
+        self._api = api
+
+    def create(
+        self,
+        job: Mapping[str, Any],
+        *,
+        actor_id: str,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Opens a job (``rangeFrom``, optional ``cutoverAt``, ``kinds``, ``label``).
+
+        ``rangeFrom`` is at most 13 months before ``cutoverAt`` (default: now).
+        Timestamps need an explicit offset (``Z`` or ``±hh:mm``).
+        """
+        actor = to_actor_id(actor_id, _IMPORT_ACTOR)
+        body = to_history_import_body(job)
+        return _mapping(
+            self._api.request(
+                "POST",
+                f"{_BASE}/history-imports",
+                body,
+                actor_id=actor,
+                idempotency_key=idempotency_key or None,
+            )
+        )
+
+    def get(self, job_id: str) -> Dict[str, Any]:
+        """Job status, per-kind counters, imported time range and field coverage."""
+        segment = to_job_id(job_id)
+        return _mapping(self._api.request("GET", f"{_BASE}/history-imports/{segment}"))
+
+    def list(
+        self,
+        *,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> Page:
+        """Your jobs, newest first (``limit`` 1-100, ``cursor``, ``status``)."""
+        query = to_list_query(limit, cursor, status)
+        return Page(self._api.request("GET", f"{_BASE}/history-imports", None, query=query or None))
+
+    def list_rejections(
+        self,
+        job_id: str,
+        *,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> Page:
+        """Rejected rows of a job (your ``eventId`` / ``ref`` and a code; values are not stored)."""
+        segment = to_job_id(job_id)
+        query = to_rejections_query(limit, cursor)
+        return Page(
+            self._api.request(
+                "GET", f"{_BASE}/history-imports/{segment}/rejections", None, query=query or None
+            )
+        )
+
+    def record_events(
+        self,
+        job_id: str,
+        batch_seq: int,
+        events: Sequence[Mapping[str, Any]],
+        *,
+        actor_id: str,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Uploads up to 500 past events in the live event format.
+
+        Events must be before the job's ``cutoverAt`` and not before ``rangeFrom``.
+        """
+        return self._record_batch("events", job_id, batch_seq, events, actor_id, idempotency_key)
+
+    def record_labels(
+        self,
+        job_id: str,
+        batch_seq: int,
+        labels: Sequence[Mapping[str, Any]],
+        *,
+        actor_id: str,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Uploads up to 1,000 outcome labels (``fraud``, ``legit``, ``loss_non_fraud``).
+
+        Each is bound to one of your events by ``eventId`` (or the ``paymentId``
+        of an imported event). Needs the ``labels`` kind on the job.
+        """
+        return self._record_batch("labels", job_id, batch_seq, labels, actor_id, idempotency_key)
+
+    def record_list_entries(
+        self,
+        job_id: str,
+        batch_seq: int,
+        entries: Sequence[Mapping[str, Any]],
+        *,
+        actor_id: str,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Uploads up to 1,000 block / trusted list entries.
+
+        They take effect on live decisions as soon as they are written. Needs
+        the ``list_entries`` kind.
+        """
+        return self._record_batch(
+            "list_entries", job_id, batch_seq, entries, actor_id, idempotency_key
+        )
+
+    def record_customer_profiles(
+        self,
+        job_id: str,
+        batch_seq: int,
+        profiles: Sequence[Mapping[str, Any]],
+        *,
+        actor_id: str,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Uploads up to 1,000 declared customer profiles.
+
+        Monthly income and/or expected monthly volume are
+        ``{"amount": "2500000", "currency": "TRY"}`` (minor-unit strings; a
+        number is rejected). For each customer the latest ``declaredAt`` wins.
+        Needs the ``customer_profiles`` kind.
+        """
+        return self._record_batch(
+            "customer_profiles", job_id, batch_seq, profiles, actor_id, idempotency_key
+        )
+
+    def upload(
+        self,
+        job_id: str,
+        kind: str,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        actor_id: str,
+        start_batch_seq: int = 1,
+    ) -> Dict[str, Any]:
+        """Splits ``rows`` of one kind into batches of the largest allowed size and
+        uploads them one after another, numbering them from ``start_batch_seq``.
+
+        To resume after an error, call again with the remaining rows and the
+        next ``batchSeq``; an already uploaded batch with the same content is
+        returned as stored, not written twice.
+
+        Returns ``batches``, ``lastBatchSeq``, the totals (``received``,
+        ``inserted``, ``deduplicated``, ``rejected``) and every rejected row
+        with its ``batchSeq`` (``rejections``).
+        """
+        _, _, size, _ = batch_spec(kind)
+        if not isinstance(rows, (list, tuple)) or not rows:
+            raise ConfigurationError("rows must be a non-empty list.")
+        actor = to_actor_id(actor_id, _IMPORT_ACTOR)
+        batch_seq = to_batch_seq(start_batch_seq)
+        summary: Dict[str, Any] = {
+            "batches": 0,
+            "lastBatchSeq": None,
+            "received": 0,
+            "inserted": 0,
+            "deduplicated": 0,
+            "rejected": 0,
+            "rejections": [],
+        }
+        for offset in range(0, len(rows), size):
+            result = self._record_batch(
+                kind, job_id, batch_seq, rows[offset : offset + size], actor, None
+            )
+            summary["batches"] += 1
+            summary["lastBatchSeq"] = batch_seq
+            for key in _UPLOAD_COUNTERS:
+                value = result.get(key)
+                if isinstance(value, int) and not isinstance(value, bool):
+                    summary[key] += value
+            rejections = result.get("rejections")
+            for rejection in rejections if isinstance(rejections, list) else []:
+                if isinstance(rejection, Mapping):
+                    summary["rejections"].append({**rejection, "batchSeq": batch_seq})
+            batch_seq += 1
+        return summary
+
+    def seal(self, job_id: str, *, actor_id: str) -> Dict[str, Any]:
+        """Marks the upload as finished; counters are built in the background."""
+        return self._job_action(job_id, "seal", actor_id)
+
+    def cancel(self, job_id: str, *, actor_id: str) -> Dict[str, Any]:
+        """Stops an open job. Imported rows are kept; use :meth:`rollback` to remove them."""
+        return self._job_action(job_id, "cancel", actor_id)
+
+    def rollback(self, job_id: str, *, actor_id: str) -> Dict[str, Any]:
+        """Removes the rows written by this job (live data is never touched).
+
+        Allowed before counters are built. Large jobs are removed in parts:
+        call again while the result's ``completed`` is false.
+        """
+        return self._job_action(job_id, "rollback", actor_id)
+
+    def retry_rebuild(self, job_id: str, *, actor_id: str) -> Dict[str, Any]:
+        """Queues a failed job again; building continues from the last completed step."""
+        return self._job_action(job_id, "retry-rebuild", actor_id)
+
+    def _record_batch(
+        self,
+        kind: str,
+        job_id: str,
+        batch_seq: int,
+        rows: Sequence[Mapping[str, Any]],
+        actor_id: str,
+        idempotency_key: Optional[str],
+    ) -> Dict[str, Any]:
+        segment = to_job_id(job_id)
+        actor = to_actor_id(actor_id, _IMPORT_ACTOR)
+        body = to_batch_body(kind, batch_seq, rows)
+        path = batch_spec(kind)[0]
+        return _mapping(
+            self._api.request(
+                "POST",
+                f"{_BASE}/history-imports/{segment}/{path}",
+                body,
+                actor_id=actor,
+                idempotency_key=idempotency_key or None,
+            )
+        )
+
+    def _job_action(self, job_id: str, action: str, actor_id: str) -> Dict[str, Any]:
+        segment = to_job_id(job_id)
+        actor = to_actor_id(actor_id, _IMPORT_ACTOR)
+        return _mapping(
+            self._api.request("POST", f"{_BASE}/history-imports/{segment}/{action}", actor_id=actor)
+        )
+
+
 class FraudClient:
     """Entry point for the fraud surface.
 
@@ -386,6 +646,7 @@ class FraudClient:
         decisions: :class:`FraudDecisionsClient` — stored decision logs.
         uk_claims: :class:`FraudUkClaimsClient` — UK APP reimbursement claims.
         named_lists: :class:`FraudNamedListsClient` — named lists (``@list:<slug>``).
+        history_imports: :class:`FraudHistoryImportsClient` — history import.
     """
 
     def __init__(self, api: ApiClient) -> None:
@@ -394,6 +655,7 @@ class FraudClient:
         self.decisions = FraudDecisionsClient(api)
         self.uk_claims = FraudUkClaimsClient(api)
         self.named_lists = FraudNamedListsClient(api)
+        self.history_imports = FraudHistoryImportsClient(api)
 
     def evaluate(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> FraudDecision:
         """Evaluates a transaction and returns the decision.
