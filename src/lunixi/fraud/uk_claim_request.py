@@ -33,12 +33,12 @@ _MAX_PAYMENTS = 200
 _MAX_LINKED_CLAIMS = 20
 
 
-def to_actor_id(actor_id: Any) -> str:
+def to_actor_id(actor_id: Any, who: str = "the analyst recording the claim") -> str:
     """Validates the ``X-Actor-Id`` value and returns it trimmed."""
     value = actor_id.strip() if isinstance(actor_id, str) else ""
     if not ACTOR_ID_PATTERN.fullmatch(value):
         raise ConfigurationError(
-            "actor_id (X-Actor-Id) is required: the analyst recording the claim, "
+            f"actor_id (X-Actor-Id) is required: {who}, "
             "1-64 characters of letters, digits and . _ @ + -"
         )
     return value

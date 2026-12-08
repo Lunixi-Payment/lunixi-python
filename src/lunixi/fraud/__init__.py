@@ -1,4 +1,4 @@
-"""The fraud surface: decisions, decision logs, event ingest and UK APP claims."""
+"""The fraud surface: decisions, decision logs, event ingest, UK APP claims and named lists."""
 
 from .evaluate_request import ALLOWED_FIELDS, FIELD_MAP, to_evaluate_body
 from .fraud_client import (
@@ -6,9 +6,25 @@ from .fraud_client import (
     FraudClient,
     FraudDecisionsClient,
     FraudEventsClient,
+    FraudNamedListsClient,
     FraudUkClaimsClient,
 )
 from .fraud_events import FRAUD_EVENT_TYPES, FraudEvents
+from .named_list_values import (
+    NAMED_LIST_CREATE_FIELDS,
+    NAMED_LIST_ITEM_FIELDS,
+    NAMED_LIST_ITEM_REASONS,
+    NAMED_LIST_ITEM_VERDICTS,
+    NAMED_LIST_LIMITS,
+    NAMED_LIST_PERSONAL_DATA_KINDS,
+    NAMED_LIST_REFERENCE_PREFIX,
+    NAMED_LIST_REMOVE_FIELDS,
+    NAMED_LIST_SCOPES,
+    NAMED_LIST_SLUG_PATTERN,
+    NAMED_LIST_STATUSES,
+    NAMED_LIST_UPDATE_FIELDS,
+    NAMED_LIST_VALUE_KINDS,
+)
 from .results import EventBatchResult, EventResult, FraudDecision
 from .taxonomy import (
     AUTH_MODE_VALUES,
@@ -49,7 +65,21 @@ __all__ = [
     "FraudClient",
     "FraudDecisionsClient",
     "FraudEventsClient",
+    "FraudNamedListsClient",
     "FraudUkClaimsClient",
+    "NAMED_LIST_CREATE_FIELDS",
+    "NAMED_LIST_ITEM_FIELDS",
+    "NAMED_LIST_ITEM_REASONS",
+    "NAMED_LIST_ITEM_VERDICTS",
+    "NAMED_LIST_LIMITS",
+    "NAMED_LIST_PERSONAL_DATA_KINDS",
+    "NAMED_LIST_REFERENCE_PREFIX",
+    "NAMED_LIST_REMOVE_FIELDS",
+    "NAMED_LIST_SCOPES",
+    "NAMED_LIST_SLUG_PATTERN",
+    "NAMED_LIST_STATUSES",
+    "NAMED_LIST_UPDATE_FIELDS",
+    "NAMED_LIST_VALUE_KINDS",
     "FRAUD_EVENT_TYPES",
     "FraudEvents",
     "EventBatchResult",

@@ -487,6 +487,39 @@ if is_identity_device_shared(links):
 - `KycEvents` lists the `kyc.*`, `kyb.*`, `screening.*` and monitoring events. A rescreen or a screening match on an approved session must revoke access.
 - Identity answers are signals (`riskFlags`, `reasonCodes`, probabilities, `identitySnapshot`), not an allow / review / block verdict; that is the fraud decision.
 
+### Agents calling your API or MCP tools
+
+When an AI agent calls your API or a tool of your own MCP server there is no browser. `client.identity().agents.verify()` checks the agent's HTTP message signature that reached your server and, optionally, an agent mandate: what the customer allowed the agent to do. The answer is evidence; your own rule decides. Both surfaces take an API key only.
+
+```python
+# Once: the customer allows an agent to pay up to TRY 500 per payment, TRY 2,000 in total.
+mandate = client.identity().agent_mandates.create(
+    subject={"type": "account", "id": "customer-42"},  # your customer id, stored as a keyed hash
+    agent={"issuerId": "agent.example", "actorId": "assistant-01"},
+    limits={"perTransactionMax": "50000", "totalMax": "200000", "currency": "TRY"},
+    valid_until="2027-01-08T00:00:00Z",
+)
+
+# Per call: forward the signature headers exactly as received.
+evidence = client.identity().agents.verify(
+    agent_proof={"httpSignature": {
+        "signature": signature, "signatureInput": signature_input, "signatureAgent": signature_agent,
+        "method": "POST", "authority": "shop.example.com", "path": "/mcp",
+    }},
+    surface="mcp",
+    idempotency_key="order-42-attempt-1",
+    mandate_id=mandate["id"], amount="12500", currency="TRY", subject_ref="customer-42",
+    consume=True,
+)
+# evidence["agent"]["classification"]: verified_agent, verification_failed, none, ...
+```
+
+- Only an HTTP message signature is accepted as proof; `agentProof.botTrust` is refused before sending. An agent that cannot be verified is an answer (`verification_failed` or `none`), not an exception.
+- The idempotency key is a body field (`idempotencyKey`, 8-128 characters), not a header. The same key returns the first answer (`replayed: true`) and never debits a mandate twice; the same key with another request is 409 `identity.agent_verify.idempotency_conflict`.
+- Amounts and limits are minor-unit strings (`"12500"`); `mandate_id` needs `amount`, and `amount` goes with `currency`.
+- `proof.token` and the mandate's `documentJws` are returned only when `proof.verifiable` / `documentVerifiable` is true.
+- Mandates: `agent_mandates.get(mandate_id)`, `list(status=..., limit=..., cursor=...)` (a `Page`), `iterate()`, `revoke(mandate_id, reason=...)`. A mandate that is not found (or not yours) raises `ApiError` with `status_code` 404 and code `IdentityAgentErrorCode.MANDATE_NOT_FOUND`.
+
 ## Marketplace (sub-dealers)
 
 `client.marketplace()` runs split charges across sub-dealers and manages the sub-dealers, commissions, payouts and the audit log. Split charges (`/api/v1/payments/marketplace/*`) are signed per request; the other routes (`/api/v1/marketplace/*`) use the access token.

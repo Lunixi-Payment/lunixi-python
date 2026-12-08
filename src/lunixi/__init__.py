@@ -80,6 +80,7 @@ from .fraud.fraud_client import (
     FraudClient,
     FraudDecisionsClient,
     FraudEventsClient,
+    FraudNamedListsClient,
     FraudUkClaimsClient,
 )
 from .fraud.fraud_events import FRAUD_EVENT_TYPES, FraudEvents
@@ -96,7 +97,14 @@ from .fraud.taxonomy import (
 )
 from .http.envelope import Page, data_of, is_success, items_of, page_info_of
 from .http.transport import HttpResponse, HttpTransport, TransportError, UrllibTransport
-from .identity import IdentityClient, identity_link_reasons, is_identity_device_shared
+from .identity import (
+    IdentityAgentErrorCode,
+    IdentityAgentMandatesClient,
+    IdentityAgentsClient,
+    IdentityClient,
+    identity_link_reasons,
+    is_identity_device_shared,
+)
 from .insurance import (
     InsuranceClient,
     InsuranceEvents,
@@ -410,6 +418,9 @@ __all__ = [
     "is_kyc_session_terminal",
     "kyc_assurance_meets",
     "IdentityClient",
+    "IdentityAgentsClient",
+    "IdentityAgentMandatesClient",
+    "IdentityAgentErrorCode",
     "is_identity_device_shared",
     "identity_link_reasons",
     "MarketplaceClient",
@@ -437,6 +448,7 @@ __all__ = [
     "FraudClient",
     "FraudDecisionsClient",
     "FraudEventsClient",
+    "FraudNamedListsClient",
     "FraudUkClaimsClient",
     "FraudDecision",
     "EventResult",

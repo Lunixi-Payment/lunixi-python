@@ -23,7 +23,7 @@ without the prefix returns 404 for the whole surface.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List, Mapping, Optional
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
 
 from ..api_client import ApiClient
 from ..errors import ConfigurationError
@@ -31,6 +31,14 @@ from ..http.envelope import Page, data_of
 from ..http.transport import encode_path_segment
 from .evaluate_request import to_evaluate_body
 from .results import EventBatchResult, EventResult, FraudDecision
+from .named_list_request import (
+    to_add_items_body,
+    to_create_body,
+    to_items_query,
+    to_list_id,
+    to_remove_items_body,
+    to_update_body,
+)
 from .uk_claim_request import to_actor_id, to_uk_claim_body
 
 __all__ = [
@@ -251,6 +259,119 @@ class FraudUkClaimsClient:
         return dict(payload) if isinstance(payload, Mapping) else {}
 
 
+_LIST_ACTOR = "the person in your organization making the change"
+
+
+def _mapping(response: Any) -> Dict[str, Any]:
+    payload = data_of(response)
+    return dict(payload) if isinstance(payload, Mapping) else {}
+
+
+class FraudNamedListsClient:
+    """Named lists, referenced in rule values as ``@list:<slug>``.
+
+    Needs the ``fraud:manage_lists`` permission. Writes need ``actor_id`` (sent
+    as ``X-Actor-Id``, written to the audit log). Changes reach decisions within
+    seconds; flows do not need to be republished. Ready-made lists
+    (``scope: "platform"``, ``readOnly: true``) can be read but not changed.
+    """
+
+    def __init__(self, api: ApiClient) -> None:
+        self._api = api
+
+    def list(self, *, include_archived: bool = False) -> List[Dict[str, Any]]:
+        """Your lists and the platform's ready-made lists."""
+        query = {"includeArchived": "true"} if include_archived is True else None
+        payload = _mapping(self._api.request("GET", f"{_BASE}/named-lists", query=query))
+        lists = payload.get("lists")
+        return [dict(entry) for entry in lists] if isinstance(lists, list) else []
+
+    def create(self, named_list: Mapping[str, Any], *, actor_id: str) -> Dict[str, Any]:
+        """Creates a list (``slug``, ``label``, ``valueKind``, optional ``description``).
+
+        The slug and value kind cannot be changed later.
+        """
+        actor = to_actor_id(actor_id, _LIST_ACTOR)
+        body = to_create_body(named_list)
+        return _mapping(self._api.request("POST", f"{_BASE}/named-lists", body, actor_id=actor))
+
+    def update(self, list_id: str, changes: Mapping[str, Any], *, actor_id: str) -> Dict[str, Any]:
+        """Changes the ``label`` and/or ``description``."""
+        segment = to_list_id(list_id)
+        actor = to_actor_id(actor_id, _LIST_ACTOR)
+        body = to_update_body(changes)
+        return _mapping(self._api.request("PATCH", f"{_BASE}/named-lists/{segment}", body, actor_id=actor))
+
+    def archive(self, list_id: str, *, actor_id: str) -> Dict[str, Any]:
+        """Archives a list.
+
+        A list used by a flow or rule group that is not archived is refused
+        with 409 ``fraud.named_list.in_use`` (``details.usage``).
+        """
+        segment = to_list_id(list_id)
+        actor = to_actor_id(actor_id, _LIST_ACTOR)
+        return _mapping(self._api.request("DELETE", f"{_BASE}/named-lists/{segment}", actor_id=actor))
+
+    def list_items(
+        self,
+        list_id: str,
+        *,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+        search: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """One page of a list's values: ``list``, ``items``, ``total``, ``limit``, ``offset``.
+
+        Personal data kinds are returned masked; ``search`` matches an exact value.
+        """
+        segment = to_list_id(list_id)
+        query = to_items_query(limit, offset, search)
+        return _mapping(
+            self._api.request("GET", f"{_BASE}/named-lists/{segment}/items", query=query or None)
+        )
+
+    def add_items(
+        self,
+        list_id: str,
+        items: Sequence[Mapping[str, Any]],
+        *,
+        actor_id: str,
+        dry_run: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Adds up to 5,000 values (``value``, optional ``note`` and ``expiresAt``).
+
+        Values already on the list are reported, not rewritten. Every row comes
+        back with a ``verdict`` (``new``, ``already_listed``,
+        ``duplicate_in_request``, ``invalid``) and, when invalid, a ``reason``.
+        With ``dry_run=True`` nothing is written.
+        """
+        segment = to_list_id(list_id)
+        actor = to_actor_id(actor_id, _LIST_ACTOR)
+        body = to_add_items_body(items, dry_run)
+        return _mapping(
+            self._api.request("POST", f"{_BASE}/named-lists/{segment}/items", body, actor_id=actor)
+        )
+
+    def remove_items(
+        self,
+        list_id: str,
+        *,
+        actor_id: str,
+        values: Optional[Sequence[str]] = None,
+        item_ids: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Any]:
+        """Removes values by value and/or by item id (up to 5,000 together).
+
+        Returns ``removed``, ``notFound``, ``invalid``, ``listVersion``, ``itemCount``.
+        """
+        segment = to_list_id(list_id)
+        actor = to_actor_id(actor_id, _LIST_ACTOR)
+        body = to_remove_items_body(values, item_ids)
+        return _mapping(
+            self._api.request("POST", f"{_BASE}/named-lists/{segment}/items/remove", body, actor_id=actor)
+        )
+
+
 class FraudClient:
     """Entry point for the fraud surface.
 
@@ -258,6 +379,7 @@ class FraudClient:
         events: :class:`FraudEventsClient` — event ingest.
         decisions: :class:`FraudDecisionsClient` — stored decision logs.
         uk_claims: :class:`FraudUkClaimsClient` — UK APP reimbursement claims.
+        named_lists: :class:`FraudNamedListsClient` — named lists (``@list:<slug>``).
     """
 
     def __init__(self, api: ApiClient) -> None:
@@ -265,6 +387,7 @@ class FraudClient:
         self.events = FraudEventsClient(api)
         self.decisions = FraudDecisionsClient(api)
         self.uk_claims = FraudUkClaimsClient(api)
+        self.named_lists = FraudNamedListsClient(api)
 
     def evaluate(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> FraudDecision:
         """Evaluates a transaction and returns the decision.

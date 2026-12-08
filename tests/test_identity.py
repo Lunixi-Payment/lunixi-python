@@ -23,12 +23,17 @@ def ok(data):
     return json_response(envelope(data))
 
 
-def test_routes_are_bearer_only_under_live_sessions(client_factory):
+def test_routes_are_bearer_only_under_identity(client_factory):
     _, client = client_factory()
     assert isinstance(client.identity(), IdentityClient)
+    prefixes = (
+        "/api/v1/identity/live-sessions",
+        "/api/v1/identity/agents/",
+        "/api/v1/identity/agent-mandates",
+    )
     for name, route in IDENTITY_ROUTES.items():
         assert route["stepUp"] is False, name
-        assert route["path"].startswith("/api/v1/identity/live-sessions"), name
+        assert route["path"].startswith(prefixes), name
 
 
 def test_analyze_sync_sends_the_signal_body_and_returns_the_trace(client_factory):
