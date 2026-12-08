@@ -922,7 +922,7 @@ class IdentityAgentErrorCode:
     VERIFICATION_NOT_FOUND = "identity.agent_verification.not_found"
     SESSION_INVALID_INPUT = "identity.agent_session.invalid_input"
     SESSION_INVALID_PAYLOAD = "identity.agent_session.invalid_payload"
-    SESSION_INVALID_TOKEN = "identity.agent_session.invalid_token"
+    SESSION_INVALID_TOKEN = "identity.agent_session.invalid_token"  # nosec B105
     SESSION_NOT_FOUND = "identity.agent_session.not_found"
     SESSION_UNAVAILABLE = "identity.agent_session.unavailable"
     SESSION_INVALID_CURSOR = "identity.agent_session.invalid_cursor"

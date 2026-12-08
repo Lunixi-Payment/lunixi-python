@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.1 — 2026-12-09
+
+- First published release of the 2.7 line (2.7.0 was tagged but never uploaded to PyPI). No behaviour change against the 2.7.0 notes below: a type annotation narrowing in `verify_confirmation_challenge` and a scanner annotation on an error-code constant.
+
 ## 2.7.0 — 2026-12-09
 
 - New `identity().agent_mandates.search(subject_ref=..., status=..., issuer_id=..., limit=..., cursor=...)`: every mandate one customer granted (delegated mandates of the same customer included), newest first, as a page like `list`. The customer reference travels in the request body, never in a URL; `subjectRef` is checked like `revoke_all`. New `IDENTITY_AGENT_MANDATE_SEARCH_FIELDS` and route `searchAgentMandates`. Backend not live yet.

@@ -118,7 +118,7 @@ def verify_confirmation_challenge(answer: Mapping[str, Any]) -> bool:
         )
     nonce = _nonce_bytes(answer.get("serverNonce"))
     context = answer.get("context")
-    if nonce is None or not _verifiable(context):
+    if nonce is None or not isinstance(context, Mapping) or not _verifiable(context):
         return False
     challenge = answer.get("challenge")
     if not isinstance(challenge, str) or not _CHALLENGE.fullmatch(challenge):
