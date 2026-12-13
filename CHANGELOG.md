@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.1 — 2026-12-13
+
+- First published release of the 2.8 line (2.8.0 was tagged but never uploaded to PyPI): the same package as the 2.8.0 notes below. Framework example and test dependency Django 6.1.4 (6.1.2 is affected by security advisories).
+
 ## 2.8.0 — 2026-12-13
 
 - `identity` analysis (`analyze_sync` / `analyze`) accepts `telemetry` (an object, forwarded as given). Put the interaction trace the Web SDK returns from `Lunixi.identity.agentSignals.snapshot()` in `telemetry.agentSignals` when your server requests the analysis, so the answer's `agent` block is filled for pages that do not call `analyze()` in the browser. `IDENTITY_ANALYZE_FIELDS` gains `telemetry`.

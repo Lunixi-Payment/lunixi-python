@@ -2,7 +2,7 @@
 
 # Lunixi Python SDK
 
-**1.0.2**, mevcut fraud ve kalıcı checkout akışlarını koruyarak para alanlarını kanonik küçük birim string sözleşmesine geçirir. [Geçiş rehberini](MIGRATION-1.0.md) uygulayın. SDK senkron çalışır, istemci başına thread güvenlidir ve `py.typed` içerir. Python 3.9+; gerçek Django 6.1.2, FastAPI 0.162.0, Flask 3.1.3 örnekleri/testleri Python 3.12+ gerektirir. Kriptografi `cryptography`, JavaScript sayı yazımı `rfc8785`, HTTP/SQLite standart kütüphane üzerinden sağlanır.
+**1.0.2**, mevcut fraud ve kalıcı checkout akışlarını koruyarak para alanlarını kanonik küçük birim string sözleşmesine geçirir. [Geçiş rehberini](MIGRATION-1.0.md) uygulayın. SDK senkron çalışır, istemci başına thread güvenlidir ve `py.typed` içerir. Python 3.9+; gerçek Django 6.1.4, FastAPI 0.162.0, Flask 3.1.3 örnekleri/testleri Python 3.12+ gerektirir. Kriptografi `cryptography`, JavaScript sayı yazımı `rfc8785`, HTTP/SQLite standart kütüphane üzerinden sağlanır.
 
 [English](README.md) · [Framework rehberi](docs/FRAMEWORKS.tr.md) · [Django](docs/DJANGO.tr.md) · [FastAPI](docs/FASTAPI.tr.md) · [Flask](docs/FLASK.tr.md)
 

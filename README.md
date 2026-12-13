@@ -23,7 +23,7 @@ Version **1.0.2** adds typed payment APIs and durable checkout orchestration whi
 |---|---|
 | Core SDK | Python 3.9+; use a maintained Python runtime for deployment |
 | Runtime dependencies | `cryptography>=50.0.2,<51`, `rfc8785>=0.1.4,<0.2`; stdlib HTTP/SQLite |
-| Verified framework targets | Django 6.1.2 / FastAPI 0.162.0 / Flask 3.1.3 on Python 3.12.14 |
+| Verified framework targets | Django 6.1.4 / FastAPI 0.162.0 / Flask 3.1.3 on Python 3.12.14 |
 | Payment form | Official Lunixi browser bundle or hosted `pay.lunixi.com` |
 | Durable example storage | SQLite on disk; Django's native ORM with IMMEDIATE transactions |
 
