@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.9.1 — 2026-12-14
+
+- Import order and formatting only (`ruff`); no behaviour change. 2.9.0 was tagged but its public CI failed on `ruff check`, so it was never uploaded to PyPI; 2.9.1 is the first published release of the 2.9 line.
+
 ## 2.9.0 — 2026-12-14
 
 - Wallet fee rules: the fee quote takes the customer and the context of the fee rules — optional `endUserId`, `rail` (`FAST`, `EFT`, `HAVALE`), `recipientType` (`PERSONAL`, `BUSINESS`) and `merchantEndUserId`. The answer adds why the fee applies: `appliedRuleKey`, `appliedRuleName` (the rule's name from the panel, fine to show the customer), `resultKind`, `tariffFee` (the default fee without the rule), `clamp` and the customer's remaining free allowance `allowance` (`unit`, `period`, `limit`, `remaining`, `partial`). The wallet-to-wallet, IBAN and bank withdrawal quotes carry the same fields.

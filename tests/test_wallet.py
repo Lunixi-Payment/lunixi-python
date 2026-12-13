@@ -8,10 +8,12 @@ from lunixi import BinaryResponse
 from lunixi.errors import ApiError, ConfigurationError
 from lunixi.http.transport import HttpResponse
 from lunixi.wallet import (
+    WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS,
     WALLET_IDEMPOTENCY_KEY_MAX,
     WALLET_ROUTES,
     WalletAccountType,
     WalletBulkTargetType,
+    WalletCardFeeStatus,
     WalletFeeCardEntryMode,
     WalletFeeErrorCode,
     WalletFeeOperationType,
@@ -23,8 +25,6 @@ from lunixi.wallet import (
     WalletOperationType,
     is_wallet_fee_requote_error,
     is_wallet_fee_requote_required,
-    WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS,
-    WalletCardFeeStatus,
     wallet_fee_refund_movement,
 )
 

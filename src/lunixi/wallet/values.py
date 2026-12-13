@@ -362,7 +362,6 @@ class WalletInitiationChannel:
     )
 
 
-
 class WalletCardFeeStatus:
     """``feeStatus`` of a card spend (portal card movements).
 
@@ -407,6 +406,7 @@ def wallet_fee_refund_movement(payment_purpose: Optional[str]) -> Optional[str]:
         return None
     movement = value[len(WALLET_FEE_REFUND_PURPOSE_PREFIX) :]
     return movement if _FEE_REFUND_MOVEMENT.match(movement) else None
+
 
 class WalletFeeErrorCode:
     """Fee related error codes of the wallet routes."""
