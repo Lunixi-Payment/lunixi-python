@@ -347,7 +347,27 @@ class WalletCorporate(_Section):
 
 class WalletFees(_Section):
     def quote(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
-        """The fee, tax and total charge an operation would cost."""
+        """The fee, tax and total charge an operation would cost, and why.
+
+        Optional ``endUserId``, ``rail``, ``recipientType``,
+        ``merchantEndUserId`` apply the customer's fee rules. The answer adds
+        ``appliedRuleKey``, ``appliedRuleName``, ``resultKind``
+        (:class:`WalletFeeResultKind`), ``tariffFee``, ``clamp``, ``allowance``
+        and, with ``endUserId``, a signed ``feeQuoteToken`` to send back when
+        starting the operation.
+
+        Card spending (``operationType`` ``CARD_AUTH``): the optional
+        ``merchantCode`` (4 digits), ``spendRegion``
+        (:class:`WalletFeeSpendRegion`) and ``cardEntryMode``
+        (:class:`WalletFeeCardEntryMode`) give the fee a real card spend would
+        be charged; a field left out counts as not provided with the spend.
+        With another ``operationType`` the gateway refuses them (400
+        ``WALLET_VALIDATION``).
+
+        Card top-up (``TOPUP_CARD``): ``amountTooLow`` is ``True`` when fee +
+        tax is not less than the amount; starting that top-up is refused (422
+        ``WALLET_TOPUP_AMOUNT_TOO_LOW``, the card is not charged).
+        """
         return data_of(self._call("quoteFees", None, merge_request(request, fields)))
 
 
@@ -357,8 +377,11 @@ class WalletTransfers(_Section):
     ``initiate_*`` reserves the limit and returns ``{operationId,
     integrityHash, nonce, otpRequired, …}``; ``complete_*`` with the same
     ``integrityHash`` and ``nonce`` (and the OTP when ``otpRequired``) commits
-    it. Quote first to show the fee; pass its ``scheduleVersionId`` to
-    ``initiate_*`` to hold that fee.
+    it. Quote first to show the fee; send its ``feeQuoteToken`` back to
+    ``initiate_*`` to hold that fee (``scheduleVersionId`` keeps working). If
+    the fee changed before the customer confirmed, ``initiate_*`` is refused
+    (:func:`is_wallet_fee_requote_required`): quote again, show the new fee
+    and ask again.
     """
 
     def quote_w2w(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:

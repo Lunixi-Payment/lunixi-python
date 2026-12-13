@@ -62,6 +62,12 @@ class WebhookVerificationError(LunixiError):
     """
 
 
+#: ``ApiError.reason`` of a wallet start refused because the fee changed, the
+#: ``feeQuoteToken`` expired or it belongs to another request: quote again and
+#: ask the customer to confirm the new fee.
+API_ERROR_REASON_FEE_REQUOTE_REQUIRED = "fee_requote_required"
+
+
 class ApiError(LunixiError):
     """The gateway answered with a non-2xx status.
 
@@ -76,6 +82,12 @@ class ApiError(LunixiError):
             only ``field``, ``reason``, ``retryable``,
             ``retryAfterSeconds`` and ``allowedOperation`` when the gateway
             sent them (a field PATH, never a value), else ``None``.
+            A 422 ``WALLET_BULK_INSUFFICIENT_FUNDS`` carries the amounts of
+            the shortfall instead
+            (``lunixi.wallet.WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS``).
+        reason: What the client itself recognised about the refusal, else
+            ``None``. :data:`API_ERROR_REASON_FEE_REQUOTE_REQUIRED` when a
+            wallet start was refused because the quoted fee is stale.
         idempotency_key: The ``Idempotency-Key`` the failed write was sent
             with, when the client that raised it knows it. Retry the same
             operation with this key.
@@ -90,6 +102,7 @@ class ApiError(LunixiError):
         response: Optional[Dict[str, Any]] = None,
         request_id: Optional[str] = None,
         details: Optional[Dict[str, Any]] = None,
+        reason: Optional[str] = None,
         idempotency_key: Optional[str] = None,
     ) -> None:
         super().__init__(message)
@@ -99,6 +112,7 @@ class ApiError(LunixiError):
         self.response = response
         self.request_id = request_id
         self.details = details
+        self.reason = reason
         self.idempotency_key = idempotency_key
 
     def __str__(self) -> str:  # pragma: no cover - formatting only

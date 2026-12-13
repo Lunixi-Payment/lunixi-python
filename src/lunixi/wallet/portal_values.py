@@ -81,6 +81,7 @@ _TRANSFER_FIELDS = _rules(
     currency=_CURRENCY,
     paymentPurpose=_text(64),
     scheduleVersionId=_text(64),
+    feeQuoteToken=_text(2048),
     locale=_text(8),
 )
 
@@ -190,6 +191,7 @@ WALLET_PORTAL_ROUTES = freeze_routes(
                 "destinationPhone",
                 "paymentPurpose",
                 "scheduleVersionId",
+                "feeQuoteToken",
                 "locale",
             ],
             "rules": _TRANSFER_FIELDS,

@@ -240,6 +240,40 @@ wallet.transfers.complete_w2w(
 
 Every call is checked against one route table, `WALLET_ROUTES`: an unknown field or filter, a missing required field, an amount that is not a minor-unit digit string (`"12550"`, never `125.5` or `12550`), or a missing `Idempotency-Key` on a route that requires one raises `ConfigurationError` before anything is sent. The `complete_*` calls put `operationId` into the body themselves. Lists return a `Page`; `iterate()` follows the cursor. `qr.image(qr_id, format="png", scale=4)` returns the image as `BinaryResponse`. Bulk payouts are maker-checker: the approving key must differ from the creating key.
 
+### Fee rules
+
+Fee rules: quote with the customer (`endUserId`, and `rail` / `recipientType` / `merchantEndUserId` when the rule depends on them) and show the fee with its reason: `appliedRuleName` (the name you gave the rule in the panel, customer-facing), `resultKind` and the remaining free allowance (`allowance`: `unit`, `period`, `limit`, `remaining`). Send the quote's `feeQuoteToken` back when starting the operation: if the fee changed before the customer confirmed (a rule or schedule changed, the allowance was used, or the token is older than 10 minutes), the gateway refuses the start (400 `WALLET_VALIDATION` "… re-quote required", or `WALLET_INTEGRITY_INVALID` for an altered token) and no money moves. Quote again, show the new fee and ask the customer to confirm again with a new key; never retry silently. Operations carry `initiationChannel`, `feeRuleName` and `feeResultKind`.
+
+Card spending quote (`operationType` `CARD_AUTH`): send the optional `merchantCode` (the merchant's 4-digit category code), `spendRegion` (`DOMESTIC`, `INTERNATIONAL`) and `cardEntryMode` (`CONTACTLESS`, `CHIP`, `ECOMMERCE`, `OTHER`) to get the fee a real card spend would be charged. A field you leave out counts as not provided with the spend: a fee rule that looks at it does not apply. With any other `operationType` the gateway refuses these fields (400 `WALLET_VALIDATION`). Values: `WalletFeeSpendRegion`, `WalletFeeCardEntryMode`.
+
+Card top-up quote (`operationType` `TOPUP_CARD`): the card is charged the amount, and the fee and its tax come out of the money added to the wallet. When fee + tax is not less than the amount the quote carries `amountTooLow: true`, and starting that top-up is refused before the card is charged (422 `WALLET_TOPUP_AMOUNT_TOO_LOW`, `WalletFeeErrorCode.TOPUP_AMOUNT_TOO_LOW`): ask the customer for a higher amount. `amountTooLow` is `false` for every other movement; a gateway that does not send it yet means `false`.
+
+```python
+from lunixi.errors import ApiError
+from lunixi.wallet import WalletFeeOperationType, WalletFeeRail, is_wallet_fee_requote_error
+
+quote = wallet.fees.quote(
+    program_id=program_id, operation_type=WalletFeeOperationType.W2IBAN_WITHDRAW,
+    currency="TRY", amount="50000", end_user_id=end_user_id, rail=WalletFeeRail.FAST,
+)
+# show feeAmount + taxTotal, appliedRuleName, allowance
+try:
+    wallet.transfers.initiate_w2_iban({**iban_transfer, "feeQuoteToken": quote["feeQuoteToken"]},
+                                      idempotency_key=init_key)
+except ApiError as error:
+    if not is_wallet_fee_requote_error(error):
+        raise
+    # the fee changed: quote again, show the new fee, ask again (new key)
+
+# what a card spend would cost (card spending only)
+card_quote = wallet.fees.quote(
+    program_id=program_id, operation_type=WalletFeeOperationType.CARD_AUTH,
+    currency="TRY", amount="50000", end_user_id=end_user_id,
+    merchant_code="5411", spend_region="INTERNATIONAL", card_entry_mode="CONTACTLESS",
+)
+```
+
+
 ### Customer session on your site (merchant-vouched)
 
 Your customers can use their wallet on your site without a separate wallet login. Your signature stands in for the password on first activation, never for the code: the session opens only when the customer types the code sent to the e-mail address you pinned when you created them. The key needs `wallet:program:read`, `wallet:enduser:read`, `wallet:enduser:manage` and `wallet:customer-session:create`; a missing one is always 403 `auth.permission.forbidden`. Do not give this key money permissions: the customer's money moves only through the session.

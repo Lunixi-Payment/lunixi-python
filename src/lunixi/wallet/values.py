@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import re
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 from .._routes import freeze_routes
+from ..errors import API_ERROR_REASON_FEE_REQUOTE_REQUIRED
 
 __all__ = [
     "WalletAccountType",
@@ -26,6 +27,24 @@ __all__ = [
     "WalletQrImageFormat",
     "WalletBulkTargetType",
     "WalletCorporateAccountStatus",
+    "WalletFeeOperationType",
+    "WalletOperationType",
+    "WalletFeeResultKind",
+    "WalletFeeReason",
+    "WalletFeeRail",
+    "WalletFeeRecipientType",
+    "WalletFeeSpendRegion",
+    "WalletFeeCardEntryMode",
+    "WalletFeeClamp",
+    "WalletFeeAllowanceUnit",
+    "WalletFeeAllowancePeriod",
+    "WalletInitiationChannel",
+    "WalletFeeErrorCode",
+    "is_wallet_fee_requote_required",
+    "WalletCardFeeStatus",
+    "WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS",
+    "WALLET_FEE_REFUND_PURPOSE_PREFIX",
+    "wallet_fee_refund_movement",
     "WalletCustomerSessionRevokeReason",
     "WalletCustomerSessionDeliveryChannel",
     "WalletCustomerSessionOtpPurpose",
@@ -103,6 +122,337 @@ class WalletCorporateAccountStatus:
     ACTIVE = "ACTIVE"
     ARCHIVED = "ARCHIVED"
     ALL = (ACTIVE, ARCHIVED)
+
+
+class WalletFeeOperationType:
+    """Movements a fee can be defined for: ``operationType`` of ``fees.quote``.
+
+    Card spending (``CARD_AUTH``) is charged on the authorisation."""
+
+    W2W_TRANSFER = "W2W_TRANSFER"
+    W2IBAN_WITHDRAW = "W2IBAN_WITHDRAW"
+    WITHDRAW_BANK = "WITHDRAW_BANK"
+    TOPUP_CARD = "TOPUP_CARD"
+    TOPUP_AGENT = "TOPUP_AGENT"
+    PAYMENT_BUY = "PAYMENT_BUY"
+    BILL_PAY = "BILL_PAY"
+    CASHOUT_ATM = "CASHOUT_ATM"
+    CASHOUT_QR = "CASHOUT_QR"
+    TOPUP_TRANSFER = "TOPUP_TRANSFER"
+    BULK_PAYOUT_WALLET = "BULK_PAYOUT_WALLET"
+    BULK_PAYOUT_IBAN = "BULK_PAYOUT_IBAN"
+    CRYPTO_SWAP = "CRYPTO_SWAP"
+    CRYPTO_TRANSFER = "CRYPTO_TRANSFER"
+    CARD_AUTH = "CARD_AUTH"
+    ALL = (
+        W2W_TRANSFER,
+        W2IBAN_WITHDRAW,
+        WITHDRAW_BANK,
+        TOPUP_CARD,
+        TOPUP_AGENT,
+        PAYMENT_BUY,
+        BILL_PAY,
+        CASHOUT_ATM,
+        CASHOUT_QR,
+        TOPUP_TRANSFER,
+        BULK_PAYOUT_WALLET,
+        BULK_PAYOUT_IBAN,
+        CRYPTO_SWAP,
+        CRYPTO_TRANSFER,
+        CARD_AUTH,
+    )
+
+
+class WalletOperationType:
+    """``operationType`` of an operation (``operations.get`` / ``operations.list``)."""
+
+    W2W_TRANSFER = "W2W_TRANSFER"
+    W2IBAN_WITHDRAW = "W2IBAN_WITHDRAW"
+    WITHDRAW_BANK = "WITHDRAW_BANK"
+    TOPUP_CARD = "TOPUP_CARD"
+    TOPUP_TRANSFER = "TOPUP_TRANSFER"
+    TOPUP_AGENT = "TOPUP_AGENT"
+    TOPUP_REFUND = "TOPUP_REFUND"
+    PAYMENT_BUY = "PAYMENT_BUY"
+    REFUND_CREDIT = "REFUND_CREDIT"
+    CASHOUT_ATM = "CASHOUT_ATM"
+    CASHOUT_QR = "CASHOUT_QR"
+    BILL_PAY = "BILL_PAY"
+    CRYPTO_SWAP = "CRYPTO_SWAP"
+    CARD_AUTH = "CARD_AUTH"
+    FEE_GOODWILL_CREDIT = "FEE_GOODWILL_CREDIT"
+    ALL = (
+        W2W_TRANSFER,
+        W2IBAN_WITHDRAW,
+        WITHDRAW_BANK,
+        TOPUP_CARD,
+        TOPUP_TRANSFER,
+        TOPUP_AGENT,
+        TOPUP_REFUND,
+        PAYMENT_BUY,
+        REFUND_CREDIT,
+        CASHOUT_ATM,
+        CASHOUT_QR,
+        BILL_PAY,
+        CRYPTO_SWAP,
+        CARD_AUTH,
+        FEE_GOODWILL_CREDIT,
+    )
+
+
+class WalletFeeResultKind:
+    """``resultKind`` of a fee quote and ``feeResultKind`` of an operation."""
+
+    NO_TARIFF = "NO_TARIFF"
+    TARIFF = "TARIFF"
+    OWN_FEE = "OWN_FEE"
+    DISCOUNT = "DISCOUNT"
+    FREE = "FREE"
+    ALLOWANCE = "ALLOWANCE"
+    ALL = (
+        NO_TARIFF,
+        TARIFF,
+        OWN_FEE,
+        DISCOUNT,
+        FREE,
+        ALLOWANCE,
+    )
+
+
+class WalletFeeReason:
+    """``feeReason`` the customer portal returns (no internal rule key)."""
+
+    NO_FEE = "NO_FEE"
+    TARIFF = "TARIFF"
+    OWN_FEE = "OWN_FEE"
+    DISCOUNT = "DISCOUNT"
+    FREE = "FREE"
+    ALLOWANCE = "ALLOWANCE"
+    ALL = (
+        NO_FEE,
+        TARIFF,
+        OWN_FEE,
+        DISCOUNT,
+        FREE,
+        ALLOWANCE,
+    )
+
+
+class WalletFeeRail:
+    """``rail`` of a fee quote (IBAN transfer / bank withdrawal)."""
+
+    FAST = "FAST"
+    EFT = "EFT"
+    HAVALE = "HAVALE"
+    ALL = (
+        FAST,
+        EFT,
+        HAVALE,
+    )
+
+
+class WalletFeeRecipientType:
+    """``recipientType`` of a fee quote (wallet-to-wallet transfer)."""
+
+    PERSONAL = "PERSONAL"
+    BUSINESS = "BUSINESS"
+    ALL = (
+        PERSONAL,
+        BUSINESS,
+    )
+
+
+class WalletFeeSpendRegion:
+    """``spendRegion`` of a card spending (``CARD_AUTH``) fee quote."""
+
+    DOMESTIC = "DOMESTIC"
+    INTERNATIONAL = "INTERNATIONAL"
+    ALL = (
+        DOMESTIC,
+        INTERNATIONAL,
+    )
+
+
+class WalletFeeCardEntryMode:
+    """``cardEntryMode`` of a card spending (``CARD_AUTH``) fee quote: how the card was used."""
+
+    CONTACTLESS = "CONTACTLESS"
+    CHIP = "CHIP"
+    ECOMMERCE = "ECOMMERCE"
+    OTHER = "OTHER"
+    ALL = (
+        CONTACTLESS,
+        CHIP,
+        ECOMMERCE,
+        OTHER,
+    )
+
+
+class WalletFeeClamp:
+    """``clamp`` of a fee quote: raised to the minimum or cut to the maximum."""
+
+    MIN = "MIN"
+    MAX = "MAX"
+    ALL = (
+        MIN,
+        MAX,
+    )
+
+
+class WalletFeeAllowanceUnit:
+    """Unit of a free allowance: movements or a minor-unit amount."""
+
+    COUNT = "COUNT"
+    AMOUNT = "AMOUNT"
+    ALL = (
+        COUNT,
+        AMOUNT,
+    )
+
+
+class WalletFeeAllowancePeriod:
+    """Period of a free allowance."""
+
+    DAY = "DAY"
+    WEEK = "WEEK"
+    MONTH = "MONTH"
+    YEAR = "YEAR"
+    LIFETIME = "LIFETIME"
+    ALL = (
+        DAY,
+        WEEK,
+        MONTH,
+        YEAR,
+        LIFETIME,
+    )
+
+
+class WalletInitiationChannel:
+    """``initiationChannel`` of an operation: where it was started (set by the gateway)."""
+
+    APP = "APP"
+    API = "API"
+    PANEL = "PANEL"
+    QR_MERCHANT = "QR_MERCHANT"
+    QR_P2P = "QR_P2P"
+    TERMINAL = "TERMINAL"
+    CPM = "CPM"
+    INVOICE = "INVOICE"
+    AGENT = "AGENT"
+    ATM = "ATM"
+    CARD_NETWORK = "CARD_NETWORK"
+    BANK_INBOUND = "BANK_INBOUND"
+    BULK = "BULK"
+    SYSTEM = "SYSTEM"
+    ALL = (
+        APP,
+        API,
+        PANEL,
+        QR_MERCHANT,
+        QR_P2P,
+        TERMINAL,
+        CPM,
+        INVOICE,
+        AGENT,
+        ATM,
+        CARD_NETWORK,
+        BANK_INBOUND,
+        BULK,
+        SYSTEM,
+    )
+
+
+
+class WalletCardFeeStatus:
+    """``feeStatus`` of a card spend (portal card movements).
+
+    ``NONE`` no fee; ``RESERVED`` the authorisation is open, the reserved fee
+    is shown; ``CHARGED`` the spend cleared, the fee taken is shown;
+    ``RETURNED`` declined, reversed or expired — the reserved fee is shown and
+    ``totalCharge`` is ``"0"``.
+    """
+
+    NONE = "NONE"
+    RESERVED = "RESERVED"
+    CHARGED = "CHARGED"
+    RETURNED = "RETURNED"
+    ALL = (NONE, RESERVED, CHARGED, RETURNED)
+
+
+#: ``ApiError.details`` keys of 422 ``WALLET_BULK_INSUFFICIENT_FUNDS``:
+#: minor-unit amounts in the batch currency.
+WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS = (
+    "requiredMinor",
+    "availableMinor",
+    "shortfallMinor",
+    "amountMinor",
+    "feeTotalMinor",
+    "taxTotalMinor",
+    "currency",
+)
+
+#: ``paymentPurpose`` prefix of a fee refund credit (``FEE_GOODWILL_CREDIT``).
+WALLET_FEE_REFUND_PURPOSE_PREFIX = "FEE_REFUND:"
+_FEE_REFUND_MOVEMENT = re.compile(r"^[A-Z0-9_]{1,48}$")
+
+
+def wallet_fee_refund_movement(payment_purpose: Optional[str]) -> Optional[str]:
+    """``FEE_REFUND:CASHOUT_ATM`` → ``CASHOUT_ATM``; ``None`` for any other purpose.
+
+    The credit's ``destinationRef`` is the Lunixi id of the record the fee was
+    taken on.
+    """
+    value = (payment_purpose or "").strip()
+    if not value.startswith(WALLET_FEE_REFUND_PURPOSE_PREFIX):
+        return None
+    movement = value[len(WALLET_FEE_REFUND_PURPOSE_PREFIX) :]
+    return movement if _FEE_REFUND_MOVEMENT.match(movement) else None
+
+class WalletFeeErrorCode:
+    """Fee related error codes of the wallet routes."""
+
+    #: 400 — with a ``quote expired: … re-quote required`` message the fee
+    #: changed since the quote.
+    VALIDATION = "WALLET_VALIDATION"
+    #: 400 — the ``feeQuoteToken`` sent back was altered or is not readable: quote again.
+    QUOTE_INVALID = "WALLET_INTEGRITY_INVALID"
+    #: 422 — a bulk payout with fees: the balance does not cover amounts + fees + taxes.
+    BULK_INSUFFICIENT_FUNDS = "WALLET_BULK_INSUFFICIENT_FUNDS"
+    #: 422 — a card top-up whose fee + tax is not less than the amount: nothing
+    #: would reach the wallet. The card is not charged; ask for a higher amount
+    #: (the fee quote flags it with ``amountTooLow``).
+    TOPUP_AMOUNT_TOO_LOW = "WALLET_TOPUP_AMOUNT_TOO_LOW"
+    #: The customer's free allowance was used up by another operation.
+    ALLOWANCE_EXHAUSTED = "WALLET_FEE_ALLOWANCE_EXHAUSTED"
+
+
+_FEE_REQUOTE_MESSAGE = re.compile(r"quote expired:.*re-quote required", re.IGNORECASE)
+
+
+def is_wallet_fee_requote_required(code: Optional[str], message: Optional[str]) -> bool:
+    """True when an ``initiate_*`` call was refused because the quoted fee is stale.
+
+    The fee changed, the ``feeQuoteToken`` expired after 10 minutes, or it
+    belongs to another request. Quote again, show the new fee and ask the
+    customer to confirm again; do not retry silently.
+    """
+    if code == WalletFeeErrorCode.QUOTE_INVALID:
+        return True
+    if code != WalletFeeErrorCode.VALIDATION:
+        return False
+    return bool(_FEE_REQUOTE_MESSAGE.search(message or ""))
+
+
+def is_wallet_fee_requote_error(error: Any) -> bool:
+    """True when ``error`` is an ``initiate_*`` refusal because the quoted fee is stale.
+
+    Use this on a caught :class:`lunixi.ApiError`: the client does not keep the
+    gateway message, it records what it recognised in ``error.reason``.
+    """
+    return (
+        getattr(error, "reason", None) == API_ERROR_REASON_FEE_REQUOTE_REQUIRED
+        or getattr(error, "code", None) == WalletFeeErrorCode.QUOTE_INVALID
+    )
 
 
 class WalletCustomerSessionRevokeReason:
@@ -307,7 +657,7 @@ CUSTOMER_SESSION_RULES: Mapping[str, Mapping[str, Any]] = MappingProxyType(
 )
 
 _PAGE_QUERY = ["limit", "cursor"]
-_MOVE_INITIATE = ["scheduleVersionId", "otpDestination", "otpChannel", "locale"]
+_MOVE_INITIATE = ["scheduleVersionId", "feeQuoteToken", "otpDestination", "otpChannel", "locale"]
 _COMPLETE_REQUIRED = ["endUserId", "operationId", "integrityHash", "nonce"]
 _COMPLETE_OPTIONAL = ["otpCode", "trustedActionToken"]
 _W2W_REQUIRED = ["endUserId", "sourceWalletAccountId", "amount", "currency"]
@@ -488,7 +838,20 @@ WALLET_ROUTES = freeze_routes(
             "path": "/api/v1/wallet/fees/quote",
             "idempotencyKey": False,
             "required": ["programId", "operationType", "currency", "amount"],
-            "optional": ["at"],
+            # endUserId: fee rules for this customer + a signed feeQuoteToken in the
+            # answer. rail, recipientType, merchantEndUserId: context of the fee rules.
+            # merchantCode (4 digits), spendRegion, cardEntryMode: card spending
+            # (operationType CARD_AUTH) only; the gateway refuses them otherwise.
+            "optional": [
+                "at",
+                "endUserId",
+                "rail",
+                "recipientType",
+                "merchantEndUserId",
+                "merchantCode",
+                "spendRegion",
+                "cardEntryMode",
+            ],
         },
         # Wallet-to-wallet transfers
         "quoteW2W": {

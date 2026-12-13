@@ -195,6 +195,39 @@ wallet.transfers.complete_w2w(
 
 Her çağrı tek bir rota tablosu, `WALLET_ROUTES`, ile denetlenir: bilinmeyen alan veya filtre, eksik zorunlu alan, küçük birim rakam string'i olmayan tutar (`"12550"`; asla `125.5` veya `12550` değil) ya da anahtar isteyen bir rotada eksik `Idempotency-Key` hiçbir şey gönderilmeden önce `ConfigurationError` oluşturur. `complete_*` çağrıları `operationId` değerini gövdeye kendileri ekler. Listeler bir `Page` döndürür; `iterate()` imleci izler. `qr.image(qr_id, format="png", scale=4)` görseli `BinaryResponse` olarak döndürür. Toplu ödemeler dört göz ilkesini izler: onaylayan anahtar, oluşturan anahtardan farklı olmalıdır.
 
+### Ücret kuralları
+
+Ücret kuralları: teklifi müşteriyle alın (`endUserId`; kural bunlara bakıyorsa `rail` / `recipientType` / `merchantEndUserId`) ve ücreti nedeniyle gösterin: `appliedRuleName` (kurala panelde verdiğiniz ad, müşteriye dönük metin), `resultKind` ve kalan ücretsiz hak (`allowance`: `unit`, `period`, `limit`, `remaining`). İşlemi başlatırken teklifteki `feeQuoteToken` değerini geri gönderin: müşteri onaylamadan önce ücret değiştiyse (kural ya da tarife değişti, hak kullanıldı ya da belge 10 dakikadan eski) gateway başlatmayı reddeder (400 `WALLET_VALIDATION` "… re-quote required"; değiştirilmiş belgede `WALLET_INTEGRITY_INVALID`) ve para hareket etmez. Yeniden teklif alın, yeni ücreti gösterin ve müşteriden yeni anahtarla yeniden onay isteyin; sessizce yeniden denemeyin. İşlemler `initiationChannel`, `feeRuleName` ve `feeResultKind` taşır.
+
+Kart harcaması teklifi (`operationType` `CARD_AUTH`): gerçek bir kart harcamasında alınacak ücreti görmek için isteğe bağlı `merchantCode` (işyeri kodu, 4 rakam), `spendRegion` (`DOMESTIC`, `INTERNATIONAL`) ve `cardEntryMode` (`CONTACTLESS`, `CHIP`, `ECOMMERCE`, `OTHER`) alanlarını gönderin. Göndermediğiniz alan harcamada bilgi gelmemiş sayılır: o alana bakan ücret kuralı uygulanmaz. Başka bir `operationType` ile gateway bu alanları reddeder (400 `WALLET_VALIDATION`). Değerler: `WalletFeeSpendRegion`, `WalletFeeCardEntryMode`.
+
+Kartla yükleme teklifi (`operationType` `TOPUP_CARD`): karttan yükleme tutarı çekilir, ücret ve vergisi cüzdana geçen tutardan düşer. Ücret + vergi tutardan küçük değilse teklif `amountTooLow: true` taşır ve bu tutarla yükleme, kart çekilmeden reddedilir (422 `WALLET_TOPUP_AMOUNT_TOO_LOW`, `WalletFeeErrorCode.TOPUP_AMOUNT_TOO_LOW`): müşteriden daha yüksek bir tutar isteyin. Diğer hareketlerde `amountTooLow` her zaman `false` olur; alanı henüz göndermeyen gateway için `false` sayın.
+
+```python
+from lunixi.errors import ApiError
+from lunixi.wallet import WalletFeeOperationType, WalletFeeRail, is_wallet_fee_requote_error
+
+quote = wallet.fees.quote(
+    program_id=program_id, operation_type=WalletFeeOperationType.W2IBAN_WITHDRAW,
+    currency="TRY", amount="50000", end_user_id=end_user_id, rail=WalletFeeRail.FAST,
+)
+try:
+    wallet.transfers.initiate_w2_iban({**iban_transfer, "feeQuoteToken": quote["feeQuoteToken"]},
+                                      idempotency_key=init_key)
+except ApiError as error:
+    if not is_wallet_fee_requote_error(error):
+        raise
+    # ücret değişti: yeniden teklif, yeni ücreti göster, yeniden onay (yeni anahtar)
+
+# bir kart harcamasının ücreti (yalnız kart harcaması)
+card_quote = wallet.fees.quote(
+    program_id=program_id, operation_type=WalletFeeOperationType.CARD_AUTH,
+    currency="TRY", amount="50000", end_user_id=end_user_id,
+    merchant_code="5411", spend_region="INTERNATIONAL", card_entry_mode="CONTACTLESS",
+)
+```
+
+
 ## Banka hesapları, transferler ve döviz
 
 `client.bank_connect()` bağlı banka hesaplarınızı okur (bağlantılar panelden kurulur). Her çağrı imzalıdır; TEST veya LIVE hesapların okunmasını anahtarın ortamı belirler.

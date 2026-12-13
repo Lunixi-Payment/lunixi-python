@@ -7,6 +7,7 @@ one place.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Optional
@@ -24,6 +25,7 @@ from .auth.ed25519_signer import Ed25519Signer
 from .auth.token_manager import TokenManager, new_nonce, utc_timestamp
 from .configuration import Configuration
 from .errors import (
+    API_ERROR_REASON_FEE_REQUOTE_REQUIRED,
     ApiError,
     AuthenticationError,
     ConfigurationError,
@@ -418,12 +420,31 @@ def _to_api_error(response: Any) -> ApiError:
     message = f"Gateway request failed (HTTP {response.status_code}); response content withheld."
     code = body.get("code")
 
+    # Imported here: the wallet package imports this module.
+    from .wallet.values import (
+        WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS,
+        WalletFeeErrorCode,
+        is_wallet_fee_requote_required,
+    )
+
+    details = _safe_details(body.get("details"))
+    if code == WalletFeeErrorCode.BULK_INSUFFICIENT_FUNDS:
+        details = _allowed_text_details(
+            body.get("details"), WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS
+        )
+    # The gateway message is read only to classify this one refusal; it is not kept.
+    gateway_message = body.get("message")
+    requote = isinstance(code, str) and is_wallet_fee_requote_required(
+        code, gateway_message if isinstance(gateway_message, str) else None
+    )
+
     kwargs: Dict[str, Any] = {
         "status_code": response.status_code,
         "code": code if isinstance(code, str) and code != "" else None,
         "response": None,
         "request_id": response.header("x-request-id"),
-        "details": _safe_details(body.get("details")),
+        "details": details,
+        "reason": API_ERROR_REASON_FEE_REQUOTE_REQUIRED if requote else None,
     }
 
     if response.status_code == 400:
@@ -453,6 +474,21 @@ def _safe_details(details: Any) -> Optional[Dict[str, Any]]:
         if isinstance(value, bool) or (isinstance(value, int) and 0 <= value <= 86400 * 31):
             kept[key] = value
         elif isinstance(value, str) and 0 < len(value) <= 200 and value.isprintable():
+            kept[key] = value
+    return kept or None
+
+
+_SAFE_DETAIL_TEXT = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+
+
+def _allowed_text_details(details: Any, keys: Any) -> Optional[Dict[str, Any]]:
+    """The named ``details`` keys whose value is a short code-like text (an amount, a currency)."""
+    if not isinstance(details, Mapping):
+        return None
+    kept: Dict[str, Any] = {}
+    for key in keys:
+        value = details.get(key)
+        if isinstance(value, str) and _SAFE_DETAIL_TEXT.fullmatch(value):
             kept[key] = value
     return kept or None
 

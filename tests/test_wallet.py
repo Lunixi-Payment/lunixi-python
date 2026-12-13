@@ -5,13 +5,27 @@ from __future__ import annotations
 import pytest
 
 from lunixi import BinaryResponse
-from lunixi.errors import ConfigurationError
+from lunixi.errors import ApiError, ConfigurationError
 from lunixi.http.transport import HttpResponse
 from lunixi.wallet import (
     WALLET_IDEMPOTENCY_KEY_MAX,
     WALLET_ROUTES,
     WalletAccountType,
     WalletBulkTargetType,
+    WalletFeeCardEntryMode,
+    WalletFeeErrorCode,
+    WalletFeeOperationType,
+    WalletFeeRail,
+    WalletFeeReason,
+    WalletFeeResultKind,
+    WalletFeeSpendRegion,
+    WalletInitiationChannel,
+    WalletOperationType,
+    is_wallet_fee_requote_error,
+    is_wallet_fee_requote_required,
+    WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS,
+    WalletCardFeeStatus,
+    wallet_fee_refund_movement,
 )
 
 from .support.recording_transport import envelope, json_response
@@ -242,3 +256,208 @@ def test_every_route_is_reached_by_a_method():
     source = inspect.getsource(wallet_client)
     for name in WALLET_ROUTES:
         assert f'"{name}"' in source, name
+
+
+IBAN_REQUEST = {
+    "endUserId": END_USER,
+    "sourceWalletAccountId": ACCOUNT,
+    "beneficiaryName": "Test Receiver",
+    "iban": "TR330006100519786457841326",
+    "amount": "50000",
+    "currency": "TRY",
+}
+
+
+def test_fee_quote_takes_the_customer_and_initiate_takes_the_signed_quote_back(client_factory):
+    quote = {
+        "feeAmount": "250",
+        "taxTotal": "0",
+        "totalCharge": "250",
+        "clamp": None,
+        "appliedRuleKey": "r-1",
+        "appliedRuleName": "First 3 transfers free",
+        "resultKind": "ALLOWANCE",
+        "tariffFee": "250",
+        "feeQuoteToken": "signed.quote",
+        "allowance": {
+            "unit": "COUNT",
+            "period": "MONTH",
+            "limit": "3",
+            "remaining": "2",
+            "partial": False,
+        },
+    }
+    transport, client = client_factory(
+        ok(quote), ok({"operationId": OPERATION}, 201), ok({"operationId": OPERATION}, 201)
+    )
+    wallet = client.wallet()
+    answer = wallet.fees.quote(
+        {
+            "programId": PROGRAM,
+            "operationType": WalletFeeOperationType.W2IBAN_WITHDRAW,
+            "currency": "TRY",
+            "amount": "50000",
+            "endUserId": END_USER,
+            "rail": WalletFeeRail.FAST,
+            "recipientType": "PERSONAL",
+            "merchantEndUserId": ACCOUNT,
+        }
+    )
+    assert answer == quote
+    assert body_of(transport.last)["rail"] == "FAST"
+    wallet.transfers.initiate_w2_iban(
+        {**IBAN_REQUEST, "feeQuoteToken": answer["feeQuoteToken"]}, idempotency_key=KEY
+    )
+    assert body_of(transport.last)["feeQuoteToken"] == "signed.quote"
+    wallet.withdrawals.initiate(
+        {**IBAN_REQUEST, "feeQuoteToken": "signed.quote"}, idempotency_key=KEY
+    )
+    assert body_of(transport.last)["feeQuoteToken"] == "signed.quote"
+
+
+def test_a_card_spending_quote_carries_the_merchant_code_spend_region_and_card_entry_mode(
+    client_factory,
+):
+    transport, client = client_factory(
+        ok({"feeAmount": "150", "taxTotal": "0", "totalCharge": "150"})
+    )
+    client.wallet().fees.quote(
+        program_id=PROGRAM,
+        operation_type=WalletFeeOperationType.CARD_AUTH,
+        currency="TRY",
+        amount="50000",
+        merchant_code="5411",
+        spend_region=WalletFeeSpendRegion.INTERNATIONAL,
+        card_entry_mode=WalletFeeCardEntryMode.CONTACTLESS,
+    )
+    body = body_of(transport.last)
+    assert body["operationType"] == "CARD_AUTH"
+    assert body["merchantCode"] == "5411"
+    assert body["spendRegion"] == "INTERNATIONAL"
+    assert body["cardEntryMode"] == "CONTACTLESS"
+    for field in ("merchantCode", "spendRegion", "cardEntryMode"):
+        assert field in WALLET_ROUTES["quoteFees"]["optional"]
+    assert WalletFeeSpendRegion.ALL == ("DOMESTIC", "INTERNATIONAL")
+    assert WalletFeeCardEntryMode.ALL == ("CONTACTLESS", "CHIP", "ECOMMERCE", "OTHER")
+
+
+def test_a_card_top_up_quote_flags_an_amount_the_fee_would_consume(client_factory):
+    _, client = client_factory(
+        ok({"feeAmount": "500", "taxTotal": "0", "totalCharge": "500", "amountTooLow": True})
+    )
+    answer = client.wallet().fees.quote(
+        program_id=PROGRAM,
+        operation_type=WalletFeeOperationType.TOPUP_CARD,
+        currency="TRY",
+        amount="300",
+    )
+    assert answer["amountTooLow"] is True
+    assert WalletFeeErrorCode.TOPUP_AMOUNT_TOO_LOW == "WALLET_TOPUP_AMOUNT_TOO_LOW"
+
+
+def test_fee_values_follow_the_gateway():
+    assert len(WalletFeeOperationType.ALL) == 15
+    assert WalletFeeOperationType.CARD_AUTH in WalletFeeOperationType.ALL
+    for value in (
+        "CASHOUT_ATM",
+        "CASHOUT_QR",
+        "TOPUP_TRANSFER",
+        "BULK_PAYOUT_WALLET",
+        "BULK_PAYOUT_IBAN",
+        "CRYPTO_SWAP",
+        "CRYPTO_TRANSFER",
+    ):
+        assert value in WalletFeeOperationType.ALL
+    assert WalletOperationType.FEE_GOODWILL_CREDIT == "FEE_GOODWILL_CREDIT"
+    assert WalletFeeResultKind.ALL == (
+        "NO_TARIFF",
+        "TARIFF",
+        "OWN_FEE",
+        "DISCOUNT",
+        "FREE",
+        "ALLOWANCE",
+    )
+    assert WalletFeeReason.ALL == ("NO_FEE", "TARIFF", "OWN_FEE", "DISCOUNT", "FREE", "ALLOWANCE")
+    assert len(WalletInitiationChannel.ALL) == 14
+    assert WalletFeeErrorCode.BULK_INSUFFICIENT_FUNDS == "WALLET_BULK_INSUFFICIENT_FUNDS"
+
+
+CHANGED = "quote expired: fee changed since quote — re-quote required"
+EXPIRED = "quote expired: fee quote is no longer valid — re-quote required"
+VERSION = "quote expired: fee schedule version changed since quote — re-quote required"
+
+
+@pytest.mark.parametrize(
+    "code, message, expected",
+    [
+        ("WALLET_VALIDATION", CHANGED, True),
+        ("WALLET_VALIDATION", EXPIRED, True),
+        ("WALLET_VALIDATION", VERSION, True),
+        ("WALLET_INTEGRITY_INVALID", "fee quote token invalid", True),
+        ("WALLET_VALIDATION", "amount must be positive", False),
+        ("WALLET_LIMIT_EXCEEDED", "quote expired: re-quote required", False),
+        (None, None, False),
+    ],
+)
+def test_a_changed_fee_asks_for_a_new_quote(code, message, expected):
+    assert is_wallet_fee_requote_required(code, message) is expected
+
+
+def test_a_requote_refusal_is_recognised_from_the_api_error(client_factory):
+    _, client = client_factory(
+        json_response(
+            {"code": "WALLET_VALIDATION", "message": CHANGED},
+            400,
+        )
+    )
+    with pytest.raises(ApiError) as caught:
+        client.wallet().transfers.initiate_w2_iban(
+            {**IBAN_REQUEST, "feeQuoteToken": "signed.quote"}, idempotency_key=KEY
+        )
+    # The gateway message is not kept; the client records what it recognised.
+    assert "quote expired" not in caught.value.message
+    assert caught.value.reason == "fee_requote_required"
+    assert is_wallet_fee_requote_error(caught.value)
+
+
+def test_an_ordinary_validation_refusal_is_not_a_requote(client_factory):
+    _, client = client_factory(
+        json_response({"code": "WALLET_VALIDATION", "message": "amount must be positive"}, 400)
+    )
+    with pytest.raises(ApiError) as caught:
+        client.wallet().transfers.initiate_w2_iban(
+            {**IBAN_REQUEST, "feeQuoteToken": "signed.quote"}, idempotency_key=KEY
+        )
+    assert caught.value.reason is None
+    assert not is_wallet_fee_requote_error(caught.value)
+
+
+def test_card_fee_status_and_fee_refund_purpose():
+    assert WalletCardFeeStatus.ALL == ("NONE", "RESERVED", "CHARGED", "RETURNED")
+    assert wallet_fee_refund_movement("FEE_REFUND:CASHOUT_ATM") == "CASHOUT_ATM"
+    assert wallet_fee_refund_movement("FEE_REFUND:CARD_AUTH") == "CARD_AUTH"
+    for purpose in (None, "", "ORDER", "FEE_REFUND:", "FEE_REFUND:x y"):
+        assert wallet_fee_refund_movement(purpose) is None
+
+
+def test_bulk_shortfall_details_are_on_the_api_error(client_factory):
+    details = {
+        "requiredMinor": "150310",
+        "availableMinor": "150000",
+        "shortfallMinor": "310",
+        "amountMinor": "150000",
+        "feeTotalMinor": "300",
+        "taxTotalMinor": "10",
+        "currency": "TRY",
+    }
+    assert tuple(details) == WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS
+    _, client = client_factory(
+        json_response(
+            {"code": "WALLET_BULK_INSUFFICIENT_FUNDS", "message": "short", "details": details}, 422
+        )
+    )
+    with pytest.raises(ApiError) as caught:
+        client.wallet().bulk_payouts.approve("c0ffee00-1234-4567-89ab-cdef01234568")
+    assert caught.value.code == "WALLET_BULK_INSUFFICIENT_FUNDS"
+    assert caught.value.response is None
+    assert caught.value.details == details
