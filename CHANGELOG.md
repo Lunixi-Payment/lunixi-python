@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.0 — 2026-12-13
+
+- `identity` analysis (`analyze_sync` / `analyze`) accepts `telemetry` (an object, forwarded as given). Put the interaction trace the Web SDK returns from `Lunixi.identity.agentSignals.snapshot()` in `telemetry.agentSignals` when your server requests the analysis, so the answer's `agent` block is filled for pages that do not call `analyze()` in the browser. `IDENTITY_ANALYZE_FIELDS` gains `telemetry`.
+
 ## 2.7.1 — 2026-12-09
 
 - First published release of the 2.7 line (2.7.0 was tagged but never uploaded to PyPI). No behaviour change against the 2.7.0 notes below: a type annotation narrowing in `verify_confirmation_challenge` and a scanner annotation on an error-code constant.

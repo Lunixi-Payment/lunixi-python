@@ -120,6 +120,7 @@ IDENTITY_ANALYZE_FIELDS = (
     "metadata",
     "paymentId",
     "requestNonce",
+    "telemetry",
 )
 
 #: Body of ``agents.verify``. The idempotency key travels in the body

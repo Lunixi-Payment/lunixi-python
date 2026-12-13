@@ -107,7 +107,8 @@ class IdentityClient:
     def analyze_sync(self, request: Request = None, **fields: Any) -> Any:
         """Synchronous analysis: optional ``subjectType``, ``subjectId``, ``productContext``,
         ``integrationMode``, ``customer``, ``device``, ``session``, ``source``, ``account``,
-        ``metadata``, ``paymentId``, ``requestNonce``.
+        ``metadata``, ``paymentId``, ``requestNonce``, ``telemetry`` (forwarded as given;
+        ``telemetry["agentSignals"]`` carries the Web SDK's interaction trace).
 
         Returns ``{traceId, analysisStatus, riskFlags, reasonCodes, identitySnapshot, …}``.
 

@@ -83,8 +83,13 @@ def test_analyze_sends_a_generated_request_nonce_or_the_callers_own(client_facto
     assert first != second
     assert "requestNonce" not in request
 
-    identity.analyze_sync(payment_id="pay_1", request_nonce="nonce-fixture-1")
+    identity.analyze_sync(
+        payment_id="pay_1",
+        request_nonce="nonce-fixture-1",
+        telemetry={"agentSignals": {"schemaVersion": 1}},
+    )
     assert body_of(transport.last)["requestNonce"] == "nonce-fixture-1"
+    assert body_of(transport.last)["telemetry"] == {"agentSignals": {"schemaVersion": 1}}
 
 
 @pytest.mark.parametrize("nonce", ["", "   ", "n" * 201, 42])
