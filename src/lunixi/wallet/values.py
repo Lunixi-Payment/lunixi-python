@@ -1103,7 +1103,7 @@ WALLET_ROUTES = freeze_routes(
             "method": "POST",
             "path": "/api/v1/wallet/payments/:operationId/refund",
             "idempotencyKey": True,
-            "optional": ["amount", "currency", "orderRef", "reason"],
+            "optional": ["amount", "currency", "orderRef", "reason", "items"],
         },
         "getBusinessCommission": {
             "method": "GET",

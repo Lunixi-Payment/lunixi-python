@@ -598,12 +598,14 @@ class WalletPayments(_Section):
         idempotency_key: Optional[str] = None,
         **fields: Any,
     ) -> Any:
-        """Refunds a completed payment in full; the payment becomes ``REVERSED``.
+        """Refunds a completed payment in full or in part.
 
-        ``amount``, ``currency`` and ``orderRef`` are optional checks against the
-        payment; a smaller ``amount`` is refused (422
-        ``WALLET_REFUND_PARTIAL_UNSUPPORTED``). The key is required and is the
-        refund's identity: retry a timeout or 5xx with the same key.
+        Without ``amount`` and ``items`` the remaining amount is refunded;
+        ``items`` (``lineNo``, ``amount?``, ``quantity?``) names the returned
+        basket lines. The payment becomes ``REVERSED`` with the last refund.
+        ``currency`` and ``orderRef`` are optional checks. The key is required
+        and is the refund's identity: retry a timeout or 5xx with the same key;
+        a new key is a new refund.
         """
         params = {"operationId": operation_id}
         body = merge_request(request, fields)
