@@ -195,7 +195,7 @@ def test_the_customer_session_routes_match_the_gateway_contract():
     assert list(revoke["requiredQuery"]) == ["programId", "externalCustomerId", "clientInstanceId"]
     assert "required" not in revoke, "no body"
     assert "customerContact" in WALLET_ROUTES["createEndUser"]["optional"]
-    assert len(WALLET_ROUTES) == 65
+    assert len(WALLET_ROUTES) == 66
     assert WalletCustomerSessionRevokeReason.ALL == (
         "USER_DELETED",
         "WALLET_DETACHED",

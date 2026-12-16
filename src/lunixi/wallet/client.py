@@ -590,6 +590,25 @@ class WalletPayments(_Section):
         ``lineNo``, ``orderDescription``, ``basketItemCount``, ``basketDigest``)."""
         return data_of(self._call("getPayment", {"operationId": operation_id}))
 
+    def refund(
+        self,
+        operation_id: str,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Refunds a completed payment in full; the payment becomes ``REVERSED``.
+
+        ``amount``, ``currency`` and ``orderRef`` are optional checks against the
+        payment; a smaller ``amount`` is refused (422
+        ``WALLET_REFUND_PARTIAL_UNSUPPORTED``). The key is required and is the
+        refund's identity: retry a timeout or 5xx with the same key.
+        """
+        params = {"operationId": operation_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("refundPayment", params, body, idempotency_key))
+
     def get_commission(self, business_account_id: str) -> Any:
         params = {"businessAccountId": business_account_id}
         return data_of(self._call("getBusinessCommission", params))
