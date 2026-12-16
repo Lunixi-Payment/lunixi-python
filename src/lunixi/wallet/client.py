@@ -474,7 +474,8 @@ class WalletWithdrawals(_Section):
 class WalletOperations(_Section):
     def list(self, **filters: Any) -> Page:
         """Filters: ``endUserId``, ``walletAccountId``, ``status``, ``operationType``,
-        ``destinationWalletAccountId``, ``limit``, ``cursor``."""
+        ``destinationWalletAccountId``, ``participantWalletAccountId`` (source OR
+        destination account, one cursor), ``limit``, ``cursor``."""
         return to_page(self._call("listOperations", {"query": filters}))
 
     def iterate(self, **filters: Any) -> Iterator[Any]:

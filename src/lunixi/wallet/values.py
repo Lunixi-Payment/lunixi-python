@@ -1012,6 +1012,7 @@ WALLET_ROUTES = freeze_routes(
                 "status",
                 "operationType",
                 "destinationWalletAccountId",
+                "participantWalletAccountId",
                 *_PAGE_QUERY,
             ],
         },
