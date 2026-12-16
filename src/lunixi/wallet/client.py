@@ -47,6 +47,7 @@ from .._routes import (
 from ..api_client import ApiClient, BinaryResponse
 from ..errors import ApiError, ConfigurationError
 from ..http.envelope import Page, page_info_of
+from ._basket import check_basket
 from ._checks import (
     apply_rules,
     check_customer_contact,
@@ -547,7 +548,13 @@ class WalletPayments(_Section):
         idempotency_key: Optional[str] = None,
         **fields: Any,
     ) -> Any:
-        """Asks the buyer (by wallet number or phone) to pay; approve with :meth:`approve`."""
+        """Asks the buyer (by wallet number or phone) to pay; approve with :meth:`approve`.
+
+        ``basketItems`` is required: what the buyer pays for, line by line (1-200
+        items, see :data:`~lunixi.wallet.values.WALLET_BASKET_ITEM_FIELDS`). ``price``
+        is the line total in minor units and the prices add up to ``amount``;
+        ``orderDescription`` (at most 140 characters) is the order title the buyer sees.
+        """
         body = merge_request(request, fields)
         return data_of(self._call("requestPayment", None, body, idempotency_key))
 
@@ -570,12 +577,16 @@ class WalletPayments(_Section):
         idempotency_key: Optional[str] = None,
         **fields: Any,
     ) -> Any:
-        """Collects with the payment code the buyer shows (customer-presented)."""
+        """Collects with the payment code the buyer shows (customer-presented).
+
+        ``basketItems`` is required, as for :meth:`request`.
+        """
         body = merge_request(request, fields)
         return data_of(self._call("collectByCode", None, body, idempotency_key))
 
     def get(self, operation_id: str) -> Any:
-        """``{operation, history}``."""
+        """``{operation, history}``; ``operation`` carries the basket (``basketItems`` with
+        ``lineNo``, ``orderDescription``, ``basketItemCount``, ``basketDigest``)."""
         return data_of(self._call("getPayment", {"operationId": operation_id}))
 
     def get_commission(self, business_account_id: str) -> Any:
@@ -591,7 +602,11 @@ class WalletQr(_Section):
         idempotency_key: Optional[str] = None,
         **fields: Any,
     ) -> Any:
-        """Static QR codes carry no amount; dynamic ones require it."""
+        """Static QR codes carry no amount; dynamic ones require it.
+
+        A ``MERCHANT_DYNAMIC`` QR requires ``basketItems`` (and takes
+        ``orderDescription``); the other types refuse a basket.
+        """
         body = merge_request(request, fields)
         return data_of(self._call("createQr", None, body, idempotency_key))
 
@@ -901,6 +916,8 @@ def check_body(route_name: str, route: Mapping[str, Any], body: Any) -> Dict[str
         plain[list_field] = _rows(f"{route_name}.{list_field}", nested, plain.get(list_field))
     if "customerContact" in plain:
         plain["customerContact"] = check_customer_contact(route_name, plain)
+    if "basketItems" in (*required, *route.get("optional", ())):
+        plain = check_basket(route_name, plain)
     return plain
 
 

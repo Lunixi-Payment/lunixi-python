@@ -67,6 +67,15 @@ __all__ = [
     "WALLET_SESSION_CODE_PATTERN",
     "WALLET_CUSTOMER_CONTACT_FIELDS",
     "WALLET_CUSTOMER_CONTACT_EMAIL_MAX",
+    "WalletBasketUnit",
+    "WalletBasketErrorCode",
+    "WALLET_BASKET_ITEM_FIELDS",
+    "WALLET_BASKET_AMOUNT_FIELDS",
+    "WALLET_BASKET_MAX_ITEMS",
+    "WALLET_ORDER_DESCRIPTION_MAX",
+    "WALLET_BASKET_QUANTITY_PATTERN",
+    "WALLET_BASKET_VAT_RATE_PATTERN",
+    "WALLET_BASKET_DETAIL_FIELDS",
 ]
 
 
@@ -376,6 +385,74 @@ class WalletCardFeeStatus:
     CHARGED = "CHARGED"
     RETURNED = "RETURNED"
     ALL = (NONE, RESERVED, CHARGED, RETURNED)
+
+
+class WalletBasketUnit:
+    """``unit`` of a basket item (how ``quantity`` is counted); the gateway default is ``PIECE``."""
+
+    PIECE = "PIECE"
+    KG = "KG"
+    G = "G"
+    L = "L"
+    ML = "ML"
+    M = "M"
+    HOUR = "HOUR"
+    DAY = "DAY"
+    MONTH = "MONTH"
+    SERVICE = "SERVICE"
+    ALL = (PIECE, KG, G, L, ML, M, HOUR, DAY, MONTH, SERVICE)
+
+
+class WalletBasketErrorCode:
+    """400 basket errors of the wallet payment, collect and QR routes; nothing is booked."""
+
+    #: ``basketItems`` is missing (payment request, collect, merchant dynamic QR).
+    REQUIRED = "WALLET_BASKET_REQUIRED"
+    #: An item or ``orderDescription`` is not valid, or a basket was sent where none is taken.
+    INVALID = "WALLET_BASKET_INVALID"
+    #: The item prices do not add up to ``amount``.
+    TOTAL_MISMATCH = "WALLET_BASKET_TOTAL_MISMATCH"
+    #: More than 200 items, or the basket is larger than 128 KB.
+    TOO_LARGE = "WALLET_BASKET_TOO_LARGE"
+
+
+#: Fields of a basket item: the card basket item plus the optional wallet fields.
+#: ``price`` is the line total in minor units; the prices add up to ``amount``.
+WALLET_BASKET_ITEM_FIELDS: Mapping[str, Any] = MappingProxyType(
+    {
+        "required": ("id", "name", "price", "category1", "itemType"),
+        "optional": (
+            "category2",
+            "productCategory",
+            "quantity",
+            "unit",
+            "unitPrice",
+            "discountAmount",
+            "vatRate",
+            "vatAmount",
+            "sku",
+            "barcode",
+            "description",
+            "imageUrl",
+            "productUrl",
+        ),
+    }
+)
+#: Basket item fields that carry a minor-unit amount string (``"0"`` allowed).
+WALLET_BASKET_AMOUNT_FIELDS = ("price", "unitPrice", "discountAmount", "vatAmount")
+WALLET_BASKET_MAX_ITEMS = 200
+WALLET_ORDER_DESCRIPTION_MAX = 140
+#: ``quantity``: a decimal string with at most 3 fraction digits, greater than 0.
+WALLET_BASKET_QUANTITY_PATTERN = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,3})?$"
+#: ``vatRate``: a percentage string between 0 and 100, at most 2 fraction digits.
+WALLET_BASKET_VAT_RATE_PATTERN = r"^(0|[1-9][0-9]?|100)(\.[0-9]{1,2})?$"
+#: Basket fields of a payment / operation detail (``operation``); all ``None`` without a basket.
+WALLET_BASKET_DETAIL_FIELDS = (
+    "basketItems",
+    "orderDescription",
+    "basketItemCount",
+    "basketDigest",
+)
 
 
 #: ``ApiError.details`` keys of 422 ``WALLET_BULK_INSUFFICIENT_FUNDS``:
@@ -990,7 +1067,7 @@ WALLET_ROUTES = freeze_routes(
             "method": "POST",
             "path": "/api/v1/wallet/payments/buy",
             "idempotencyKey": True,
-            "required": ["amount", "currency", "paymentPurpose"],
+            "required": ["amount", "currency", "paymentPurpose", "basketItems"],
             "optional": [
                 "buyerWalletNo",
                 "buyerPhone",
@@ -999,6 +1076,7 @@ WALLET_ROUTES = freeze_routes(
                 "otpDestination",
                 "otpChannel",
                 "locale",
+                "orderDescription",
             ],
         },
         "approvePayment": {
@@ -1012,8 +1090,8 @@ WALLET_ROUTES = freeze_routes(
             "method": "POST",
             "path": "/api/v1/wallet/collect",
             "idempotencyKey": True,
-            "required": ["code", "amount", "currency"],
-            "optional": ["orderRef", "paymentPurpose", "locale"],
+            "required": ["code", "amount", "currency", "basketItems"],
+            "optional": ["orderRef", "paymentPurpose", "locale", "orderDescription"],
         },
         "getPayment": {
             "method": "GET",
@@ -1038,6 +1116,9 @@ WALLET_ROUTES = freeze_routes(
                 "amount",
                 "expiresInSeconds",
                 "metadata",
+                # MERCHANT_DYNAMIC only, where basketItems is required.
+                "basketItems",
+                "orderDescription",
             ],
         },
         "listQr": {

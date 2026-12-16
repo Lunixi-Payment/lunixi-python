@@ -8,10 +8,13 @@ from lunixi import BinaryResponse
 from lunixi.errors import ApiError, ConfigurationError
 from lunixi.http.transport import HttpResponse
 from lunixi.wallet import (
+    WALLET_BASKET_ITEM_FIELDS,
     WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS,
     WALLET_IDEMPOTENCY_KEY_MAX,
     WALLET_ROUTES,
     WalletAccountType,
+    WalletBasketErrorCode,
+    WalletBasketUnit,
     WalletBulkTargetType,
     WalletCardFeeStatus,
     WalletFeeCardEntryMode,
@@ -23,6 +26,7 @@ from lunixi.wallet import (
     WalletFeeSpendRegion,
     WalletInitiationChannel,
     WalletOperationType,
+    WalletQrType,
     is_wallet_fee_requote_error,
     is_wallet_fee_requote_required,
     wallet_fee_refund_movement,
@@ -461,3 +465,138 @@ def test_bulk_shortfall_details_are_on_the_api_error(client_factory):
     assert caught.value.code == "WALLET_BULK_INSUFFICIENT_FUNDS"
     assert caught.value.response is None
     assert caught.value.details == details
+
+
+# --- Basket ------------------------------------------------------------------------
+
+
+COFFEE = {
+    "id": "COFFEE-250",
+    "name": "Filter Coffee 250 g",
+    "price": "3990",
+    "category1": "Food",
+    "itemType": "PHYSICAL",
+    "quantity": "2",
+    "unitPrice": "1995",
+    "vatRate": "1",
+}
+SHIPPING = {
+    "id": "SHIPPING",
+    "name": "Shipping",
+    "price": "1000",
+    "category1": "Shipping",
+    "itemType": "VIRTUAL",
+    "unit": "SERVICE",
+}
+BASKET = [COFFEE, SHIPPING]
+
+
+def _payment(**extra):
+    return {
+        "amount": "4990",
+        "currency": "TRY",
+        "paymentPurpose": "ORDER",
+        "buyerWalletNo": "5001234567",
+        "basketItems": BASKET,
+        **extra,
+    }
+
+
+def test_a_basket_is_sent_with_a_payment_a_collection_and_a_merchant_dynamic_qr(client_factory):
+    transport, client = client_factory(ok(), ok(), ok(), ok())
+    wallet = client.wallet()
+    wallet.payments.request(_payment(orderDescription="2 items"), idempotency_key=KEY)
+    assert body_of(transport.last)["basketItems"] == BASKET
+    assert body_of(transport.last)["orderDescription"] == "2 items"
+    wallet.payments.collect(
+        code="123456789012", amount="4990", currency="TRY", basket_items=BASKET, idempotency_key=KEY
+    )
+    assert body_of(transport.last)["basketItems"] == BASKET
+    wallet.qr.create(
+        qr_type=WalletQrType.MERCHANT_DYNAMIC,
+        currency="TRY",
+        amount="4990",
+        basket_items=BASKET,
+        idempotency_key=KEY,
+    )
+    assert body_of(transport.last)["basketItems"] == BASKET
+    wallet.qr.create(qr_type=WalletQrType.MERCHANT_STATIC, currency="TRY", idempotency_key=KEY)
+    assert "basketItems" not in body_of(transport.last)
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ({"basketItems": None}, "requires basketItems"),
+        ({"basketItems": []}, "non-empty list"),
+        ({"basketItems": [SHIPPING] * 201, "amount": "201000"}, "at most 200"),
+        ({"amount": "4991"}, "add up to 4990, not to amount 4991"),
+        ({"basketItems": [{**SHIPPING, "insuranceCategory": "TRAVEL"}], "amount": "1000"}, "insur"),
+        ({"basketItems": [{**SHIPPING, "category1": ""}], "amount": "1000"}, "category1"),
+        ({"basketItems": [{**SHIPPING, "price": 1000}], "amount": "1000"}, "price"),
+        ({"basketItems": [{**SHIPPING, "itemType": "SERVICE"}], "amount": "1000"}, "itemType"),
+        ({"basketItems": [{**SHIPPING, "unit": "BOX"}], "amount": "1000"}, "unit"),
+        ({"basketItems": [{**SHIPPING, "quantity": "0.000"}], "amount": "1000"}, "quantity"),
+        ({"basketItems": [{**SHIPPING, "quantity": "1.2345"}], "amount": "1000"}, "quantity"),
+        ({"basketItems": [{**SHIPPING, "vatRate": "100.5"}], "amount": "1000"}, "vatRate"),
+        ({"basketItems": [{**SHIPPING, "vatAmount": "1.5"}], "amount": "1000"}, "vatAmount"),
+        ({"orderDescription": "x" * 141}, "orderDescription"),
+        ({"orderDescription": " padded"}, "orderDescription"),
+    ],
+)
+def test_a_bad_basket_is_refused_before_sending(client_factory, body, message):
+    transport, client = client_factory()
+    with pytest.raises(ConfigurationError, match=message):
+        client.wallet().payments.request(_payment(**body), idempotency_key=KEY)
+    assert transport.requests == []
+
+
+def test_the_qr_type_decides_whether_a_basket_is_taken(client_factory):
+    transport, client = client_factory()
+    qr = client.wallet().qr
+    with pytest.raises(ConfigurationError, match="requires basketItems"):
+        qr.create(
+            qr_type=WalletQrType.MERCHANT_DYNAMIC, currency="TRY", amount="1", idempotency_key=KEY
+        )
+    with pytest.raises(ConfigurationError, match="only with qrType"):
+        qr.create(
+            qr_type=WalletQrType.P2P_DYNAMIC,
+            currency="TRY",
+            amount="4990",
+            basket_items=BASKET,
+            idempotency_key=KEY,
+        )
+    with pytest.raises(ConfigurationError, match="only with qrType"):
+        qr.create(
+            qr_type=WalletQrType.MERCHANT_STATIC,
+            currency="TRY",
+            order_description="x",
+            idempotency_key=KEY,
+        )
+    assert transport.requests == []
+
+
+def test_basket_values_follow_the_gateway(client_factory):
+    assert WalletBasketUnit.ALL == (
+        "PIECE",
+        "KG",
+        "G",
+        "L",
+        "ML",
+        "M",
+        "HOUR",
+        "DAY",
+        "MONTH",
+        "SERVICE",
+    )
+    assert WALLET_BASKET_ITEM_FIELDS["required"] == ("id", "name", "price", "category1", "itemType")
+    assert "basketItems" in WALLET_ROUTES["requestPayment"]["required"]
+    assert "basketItems" in WALLET_ROUTES["collectByCode"]["required"]
+    assert "basketItems" in WALLET_ROUTES["createQr"]["optional"]
+    message = "basketItems: sum of item prices must equal amount"
+    _, client = client_factory(
+        json_response({"code": WalletBasketErrorCode.TOTAL_MISMATCH, "message": message}, 400)
+    )
+    with pytest.raises(ApiError) as caught:
+        client.wallet().payments.request(_payment(), idempotency_key=KEY)
+    assert caught.value.code == "WALLET_BASKET_TOTAL_MISMATCH"

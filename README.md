@@ -240,6 +240,28 @@ wallet.transfers.complete_w2w(
 
 Every call is checked against one route table, `WALLET_ROUTES`: an unknown field or filter, a missing required field, an amount that is not a minor-unit digit string (`"12550"`, never `125.5` or `12550`), or a missing `Idempotency-Key` on a route that requires one raises `ConfigurationError` before anything is sent. The `complete_*` calls put `operationId` into the body themselves. Lists return a `Page`; `iterate()` follows the cursor. `qr.image(qr_id, format="png", scale=4)` returns the image as `BinaryResponse`. Bulk payouts are maker-checker: the approving key must differ from the creating key.
 
+### Basket
+
+`payments.request()` and `payments.collect()` require `basket_items`: what the buyer pays for, line by line. `qr.create()` requires it on a `MERCHANT_DYNAMIC` QR (kept with the QR and copied to the payment) and refuses it on the other QR types. An item is a mapping with the card basket item fields (`id`, `name`, `price`, `category1`, `itemType`, optional `category2`, `productCategory`) plus optional wallet fields: `quantity` (decimal string, at most 3 fraction digits), `unit` (`WalletBasketUnit`), `unitPrice`, `discountAmount`, `vatRate`, `vatAmount`, `sku`, `barcode`, `description`, `imageUrl`, `productUrl` (https). `price` is the line total in minor units, and the prices add up to `amount`; shipping is an item too. With `unitPrice`, `price` = `unitPrice` × `quantity` − `discountAmount`. At most 200 items. `order_description` (at most 140 characters) is the order title on the buyer's approval screen, receipt and operation lists.
+
+```python
+from lunixi.wallet import WalletBasketUnit
+
+wallet.payments.request(
+    buyer_wallet_no=buyer_wallet_no, amount="9900", currency="TRY", payment_purpose="ORDER",
+    order_ref=order_ref, order_description="2 items — Coffee, Shipping",
+    basket_items=[
+        {"id": "COFFEE-250", "name": "Filter Coffee 250 g", "price": "8900", "category1": "Food",
+         "itemType": "PHYSICAL", "quantity": "2", "unitPrice": "4450"},
+        {"id": "SHIPPING", "name": "Shipping", "price": "1000", "category1": "Shipping",
+         "itemType": "VIRTUAL", "unit": WalletBasketUnit.SERVICE},
+    ],
+    idempotency_key=persisted_payment_key,
+)
+```
+
+The client checks the fields, formats and total before sending (`ConfigurationError`). The gateway answers a basket error with 400 and books nothing (`WalletBasketErrorCode`: `REQUIRED`, `INVALID`, `TOTAL_MISMATCH`, `TOO_LARGE`). `payments.get()` and `operations.get()` return the basket on `operation`: `basketItems` (each with `lineNo`), `orderDescription`, `basketItemCount`, `basketDigest` (all `None` without a basket); lists carry `orderDescription` and `basketItemCount`. The `wallet.payment.*` webhooks carry the basket; above 32 KB only the summary with `basketTruncated: true` (read the items with `payments.get()`).
+
 ### Fee rules
 
 Fee rules: quote with the customer (`endUserId`, and `rail` / `recipientType` / `merchantEndUserId` when the rule depends on them) and show the fee with its reason: `appliedRuleName` (the name you gave the rule in the panel, customer-facing), `resultKind` and the remaining free allowance (`allowance`: `unit`, `period`, `limit`, `remaining`). Send the quote's `feeQuoteToken` back when starting the operation: if the fee changed before the customer confirmed (a rule or schedule changed, the allowance was used, or the token is older than 10 minutes), the gateway refuses the start (400 `WALLET_VALIDATION` "… re-quote required", or `WALLET_INTEGRITY_INVALID` for an altered token) and no money moves. Quote again, show the new fee and ask the customer to confirm again with a new key; never retry silently. Operations carry `initiationChannel`, `feeRuleName` and `feeResultKind`.
