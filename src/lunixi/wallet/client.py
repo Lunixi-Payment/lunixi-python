@@ -83,6 +83,13 @@ __all__ = [
     "WalletPayments",
     "WalletQr",
     "WalletBulkPayouts",
+    "WalletRewards",
+    "WalletPromoCredits",
+    "WalletReferrals",
+    "WalletCoupons",
+    "WalletQuests",
+    "WalletLeaderboards",
+    "WalletCampaigns",
     "WalletCustomerSessions",
     "WalletPortalClient",
 ]
@@ -120,6 +127,13 @@ class WalletClient:
         self.payments = WalletPayments(call)
         self.qr = WalletQr(call)
         self.bulk_payouts = WalletBulkPayouts(call)
+        self.rewards = WalletRewards(call)
+        self.promo_credits = WalletPromoCredits(call)
+        self.referrals = WalletReferrals(call)
+        self.coupons = WalletCoupons(call)
+        self.quests = WalletQuests(call)
+        self.leaderboards = WalletLeaderboards(call)
+        self.campaigns = WalletCampaigns(call)
         self.customer_sessions = WalletCustomerSessions(call)
         # One refresher per client: the single-flight lock is per customer
         # across every portal client this LunixiClient hands out.
@@ -533,6 +547,52 @@ class WalletTopups(_Section):
         body = merge_request(request, fields)
         return data_of(self._call("agentTopup", None, body, idempotency_key))
 
+    def start_method(
+        self,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Starts a top-up by open banking, request-to-pay or shopping loan (method). Fields:
+        ``method``, ``creditWalletAccountId``, ``amount``, ``currency``; optional
+        ``returnUrl``, ``bankCode``, ``iban``, ``accountHolderName``, ``buyer``,
+        ``billingAddress``, ``shippingAddress``. The idempotency key is required."""
+        body = merge_request(request, fields)
+        return data_of(self._call("startMethodTopup", None, body, idempotency_key))
+
+    def start_loan_verification(
+        self, operation_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Shopping-loan top-up: starts the customer's verification (a code is sent). Fields:
+        ``identityNumber``, ``birthDate``, ``phone``."""
+        params = {"operationId": operation_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("startLoanTopupVerification", params, body))
+
+    def get_loan_offers(
+        self, operation_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Shopping-loan top-up: the loan offers after the code. Fields: ``verificationId``,
+        ``code``."""
+        params = {"operationId": operation_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("getLoanTopupOffers", params, body))
+
+    def start_loan(
+        self,
+        operation_id: str,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Shopping-loan top-up: starts the chosen offer. Fields: ``offerId``. The idempotency
+        key is required."""
+        params = {"operationId": operation_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("startLoanTopupOffer", params, body, idempotency_key))
+
 
 class WalletPayments(_Section):
     """The end user pays the merchant.
@@ -718,6 +778,443 @@ class WalletBulkPayouts(_Section):
 
     def retry_failed(self, batch_id: str) -> Any:
         return data_of(self._call("retryFailedBulkPayout", {"batchId": batch_id}))
+
+
+class WalletRewards(_Section):
+    """Event rewards: report customer events, read the rewards they earned, export grants."""
+
+    def list_event_types(self, **filters: Any) -> Page:
+        """Reward event types defined for your program. Filters: ``programId``."""
+        params = {"query": filters}
+        return to_page(self._call("listRewardEventTypes", params))
+
+    def submit_event(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
+        """Reports a customer event that may earn a reward. The same eventId again earns nothing
+        new (replayed: true). Fields: ``programId``, ``eventTypeCode``, ``eventId``,
+        ``endUserId``, ``occurredAt``; optional ``attributes``, ``triggeringOperationId``,
+        ``deviceRef``, ``attestation``."""
+        body = merge_request(request, fields)
+        return data_of(self._call("submitRewardEvent", None, body))
+
+    def dry_run_event(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
+        """Previews which rewards an event would earn; nothing is written. Fields: ``programId``,
+        ``eventTypeCode``, ``eventId``, ``endUserId``, ``occurredAt``; optional
+        ``attributes``, ``triggeringOperationId``, ``deviceRef``, ``attestation``."""
+        body = merge_request(request, fields)
+        return data_of(self._call("dryRunRewardEvent", None, body))
+
+    def attest_event(
+        self, reward_event_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Sends the verifier attestation of an event whose type is verified by a signed
+        attestation (written once). Fields: ``attestation``."""
+        params = {"rewardEventId": reward_event_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("attestRewardEvent", params, body))
+
+    def list_events(self, **filters: Any) -> Page:
+        """Reported reward events. Filters: ``programId``, ``endUserId``, ``status``,
+        ``eventTypeCode``, ``limit``."""
+        params = {"query": filters}
+        return to_page(self._call("listRewardEvents", params))
+
+    def get_event(self, reward_event_id: str) -> Any:
+        """One reward event."""
+        params = {"rewardEventId": reward_event_id}
+        return data_of(self._call("getRewardEvent", params))
+
+    def cancel_event(
+        self, reward_event_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Cancels a reward event (its pending rewards are not paid). Optional: ``reason``."""
+        params = {"rewardEventId": reward_event_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("cancelRewardEvent", params, body))
+
+    def list_awards(self, **filters: Any) -> Page:
+        """Rewards earned from events. Filters: ``campaignId``, ``status``, ``endUserId``,
+        ``beneficiaryRole``, ``limit``."""
+        params = {"query": filters}
+        return to_page(self._call("listRewardAwards", params))
+
+    def list_grants(self, **filters: Any) -> Page:
+        """Rewards granted to end users (every source). Filters: ``campaignId``, ``endUserId``,
+        ``status``, ``sourceKind``, ``limit``."""
+        params = {"query": filters}
+        return to_page(self._call("listRewardGrants", params))
+
+    def export_grants(self, **filters: Any) -> Any:
+        """Granted rewards as export rows (rows, nextCursor). Filters: ``from``, ``to``,
+        ``campaignId``, ``limit``, ``cursor``."""
+        params = {"query": filters}
+        return data_of(self._call("exportRewardGrants", params))
+
+    def get_earn_opportunities(self, end_user_id: str, **filters: Any) -> Any:
+        """What the end user can earn now (campaigns open to them). Filters: ``programId``,
+        ``language`` (``programId`` required)."""
+        params = {"endUserId": end_user_id, "query": filters}
+        return data_of(self._call("getEarnOpportunities", params))
+
+
+class WalletPromoCredits(_Section):
+    """Promo credit: grant a campaign credit to an end user, list and reverse it."""
+
+    def grant(
+        self,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Grants promo credit to an end user from a campaign budget. The same externalRef never
+        grants twice. Fields: ``programId``, ``campaignId``, ``endUserId``, ``amountMinor``,
+        ``reasonCode``, ``externalRef``; optional ``reasonText``. The idempotency key is
+        required."""
+        body = merge_request(request, fields)
+        return data_of(self._call("grantPromoCredit", None, body, idempotency_key))
+
+    def list(self, **filters: Any) -> Page:
+        """Promo credits. Filters: ``campaignId``, ``endUserId``, ``status``, ``limit``."""
+        params = {"query": filters}
+        return to_page(self._call("listPromoCredits", params))
+
+    def reverse(
+        self, promo_credit_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Reverses a promo credit. Optional: ``reason``."""
+        params = {"promoCreditId": promo_credit_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("reversePromoCredit", params, body))
+
+
+class WalletReferrals(_Section):
+    """Referrals (invite and earn): referral codes, invites, attaching a referee, funnel and
+    lists."""
+
+    def get_or_create_code(self, end_user_id: str) -> Any:
+        """The end user's referral code; created on first call."""
+        params = {"endUserId": end_user_id}
+        return data_of(self._call("getOrCreateReferralCode", params))
+
+    def set_custom_code(
+        self, end_user_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Sets a custom referral code for the end user. Fields: ``referralCode``; optional
+        ``campaignId``."""
+        params = {"endUserId": end_user_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("setCustomReferralCode", params, body))
+
+    def get_summary(self, end_user_id: str, **filters: Any) -> Any:
+        """The end user's referral summary (code, invites, rewards). Filters: ``language``."""
+        params = {"endUserId": end_user_id, "query": filters}
+        return data_of(self._call("getEndUserReferral", params))
+
+    def create_invite(
+        self, end_user_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Invites a phone number on behalf of the end user. Fields: ``phone``."""
+        params = {"endUserId": end_user_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("createReferralInvite", params, body))
+
+    def list_invites(self, end_user_id: str, **filters: Any) -> Page:
+        """The end user's invites. Filters: ``limit``."""
+        params = {"endUserId": end_user_id, "query": filters}
+        return to_page(self._call("listReferralInvites", params))
+
+    def validate_code(self, code: str, **filters: Any) -> Any:
+        """Checks a referral code before sign-up (an invalid code says only valid: false).
+        Filters: ``programId``, ``language`` (``programId`` required)."""
+        params = {"code": code, "query": filters}
+        return data_of(self._call("validateReferralCode", params))
+
+    def attach(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
+        """Attaches a new end user (referee) to the referrer, by code or by referrer id. Fields:
+        ``refereeEndUserId``; optional ``referralCode``, ``referrerEndUserId``, ``deviceRef``."""
+        body = merge_request(request, fields)
+        return data_of(self._call("attachReferral", None, body))
+
+    def get_funnel(self, **filters: Any) -> Any:
+        """Referral funnel counts. Filters: ``programId``, ``campaignId``, ``from``, ``to``."""
+        params = {"query": filters}
+        return data_of(self._call("getReferralFunnel", params))
+
+    def list_top_referrers(self, **filters: Any) -> Page:
+        """Referrers ranked by referral count. Filters: ``programId``, ``campaignId``, ``from``,
+        ``to``, ``limit`` (``programId`` required)."""
+        params = {"query": filters}
+        return to_page(self._call("listTopReferrers", params))
+
+    def list(self, **filters: Any) -> Page:
+        """Referrals. Filters: ``programId``, ``campaignId``, ``status``, ``reason``,
+        ``referrerEndUserId``, ``refereeEndUserId``, ``from``, ``to``, ``cursor``, ``limit``."""
+        params = {"query": filters}
+        return to_page(self._call("listReferrals", params))
+
+    def get(self, referral_id: str) -> Any:
+        """One referral."""
+        params = {"referralId": referral_id}
+        return data_of(self._call("getReferral", params))
+
+
+class WalletCoupons(_Section):
+    """Coupons: redeem, the end user's coupons, campaign coupon codes and redemptions."""
+
+    def redeem(
+        self,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Redeems a coupon code (or coupon QR) for an end user. Fields: ``programId``,
+        ``endUserId``; optional ``couponCode``, ``qrPayload``, ``channel``, ``requestRef``.
+        The idempotency key is required."""
+        body = merge_request(request, fields)
+        return data_of(self._call("redeemCoupon", None, body, idempotency_key))
+
+    def list_for_end_user(self, end_user_id: str, **filters: Any) -> Page:
+        """The end user's coupons. Filters: ``programId``, ``language`` (``programId`` required)."""
+        params = {"endUserId": end_user_id, "query": filters}
+        return to_page(self._call("listEndUserCoupons", params))
+
+    def create_code(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Adds a coupon code to a coupon campaign. Fields: ``code``; optional
+        ``maxRedemptions``, ``validFrom``, ``validUntil``."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("createCouponCode", params, body))
+
+    def generate_codes(
+        self,
+        campaign_id: str,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Generates a batch of coupon codes. The same key never generates a second batch.
+        Fields: ``count``; optional ``length``, ``prefix``, ``validFrom``, ``validUntil``. The
+        idempotency key is required."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("generateCouponCodes", params, body, idempotency_key))
+
+    def list_codes(self, campaign_id: str, **filters: Any) -> Page:
+        """The coupon codes of a campaign. Filters: ``status``, ``batchId``, ``beforeId``,
+        ``limit``."""
+        params = {"campaignId": campaign_id, "query": filters}
+        return to_page(self._call("listCouponCodes", params))
+
+    def set_code_status(
+        self, coupon_code_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Activates or deactivates a coupon code. Fields: ``status``."""
+        params = {"couponCodeId": coupon_code_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("setCouponCodeStatus", params, body))
+
+    def get_code_qr(self, coupon_code_id: str) -> Any:
+        """The QR payload of a coupon code."""
+        params = {"couponCodeId": coupon_code_id}
+        return data_of(self._call("getCouponCodeQr", params))
+
+    def list_redemptions(self, **filters: Any) -> Page:
+        """Coupon redemptions. Filters: ``campaignId``, ``endUserId``, ``status``, ``limit``."""
+        params = {"query": filters}
+        return to_page(self._call("listCouponRedemptions", params))
+
+
+class WalletQuests(_Section):
+    """Quests: an end user's quests and quest progress."""
+
+    def list_for_end_user(self, end_user_id: str, **filters: Any) -> Page:
+        """The end user's quests and their progress. Filters: ``programId``, ``language``
+        (``programId`` required)."""
+        params = {"endUserId": end_user_id, "query": filters}
+        return to_page(self._call("listEndUserQuests", params))
+
+    def list_progress(self, **filters: Any) -> Page:
+        """Quest progress across end users. Filters: ``campaignId``, ``endUserId``, ``status``,
+        ``limit``."""
+        params = {"query": filters}
+        return to_page(self._call("listQuestProgress", params))
+
+
+class WalletLeaderboards(_Section):
+    """Leaderboards: standings, periods and period standings of a campaign."""
+
+    def get(self, campaign_id: str, **filters: Any) -> Any:
+        """The leaderboard of a campaign (current period unless periodId). Filters: ``periodId``,
+        ``endUserId``."""
+        params = {"campaignId": campaign_id, "query": filters}
+        return data_of(self._call("getLeaderboard", params))
+
+    def list_periods(self, campaign_id: str, **filters: Any) -> Page:
+        """The leaderboard periods of a campaign. Filters: ``limit``."""
+        params = {"campaignId": campaign_id, "query": filters}
+        return to_page(self._call("listLeaderboardPeriods", params))
+
+    def list_standings(self, period_id: str, **filters: Any) -> Page:
+        """The standings of a leaderboard period (afterRank pages). Filters: ``afterRank``,
+        ``limit``."""
+        params = {"periodId": period_id, "query": filters}
+        return to_page(self._call("listLeaderboardStandings", params))
+
+
+class WalletCampaigns(_Section):
+    """Campaigns (``wallet:campaign:api``): templates, versions, status, display, business-funded
+    budget and reports."""
+
+    def list_templates(self) -> Page:
+        """Ready campaign templates."""
+        return to_page(self._call("listCampaignTemplates"))
+
+    def create_from_template(
+        self, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Creates a campaign (and its first DRAFT version) from a template. Fields:
+        ``templateKey``, ``programId``, ``name``, ``asset``, ``rewardQuantity``; optional
+        ``eventTypeCode``, ``minAmountMinor``, ``rewardType``, ``rewardOptions``,
+        ``payerType``, ``payerAccountRef``, ``totalBudgetMinor``, ``startsAt``, ``endsAt``,
+        ``displayMetadata``, ``refereeRewardQuantity``, ``bonusQuantity``, ``tierEveryN``."""
+        body = merge_request(request, fields)
+        return data_of(self._call("createCampaignFromTemplate", None, body))
+
+    def list(self, **filters: Any) -> Page:
+        """Campaigns. Filters: ``programId``, ``kind``."""
+        params = {"query": filters}
+        return to_page(self._call("listCampaigns", params))
+
+    def create(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
+        """Creates a campaign with its first DRAFT version. Fields: ``programId``, ``name``,
+        ``asset``; optional ``payerType``, ``payerAccountRef``, ``accrualTiming``,
+        ``accrualDelayDays``, ``startsAt``, ``endsAt``, ``stackable``, ``priority``,
+        ``exclusiveGroup``, ``perOperationCapMinor``, ``minTransactionAmountMinor``,
+        ``totalBudgetMinor``, ``perUserCapMinor``, ``displayMetadata``, ``ruleSet``,
+        ``calculatorType``, ``calculatorParams``, ``kind``, ``rewardForm``,
+        ``rewardTransferable``, ``rewardExpiryDays``, ``rewardConfig``, ``rewardLimits``,
+        ``reviewTimeoutHours``, ``reviewTimeoutAction``, ``budgetAlertPercent``,
+        ``paidRewardOnReversal``, ``rewardType``, ``rewardOptions``, ``variants``."""
+        body = merge_request(request, fields)
+        return data_of(self._call("createCampaign", None, body))
+
+    def get(self, campaign_id: str) -> Any:
+        """One campaign with its versions."""
+        params = {"campaignId": campaign_id}
+        return data_of(self._call("getCampaign", params))
+
+    def copy(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Copies a campaign as a new DRAFT. Optional: ``name``, ``startsAt``, ``endsAt``."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("copyCampaign", params, body))
+
+    def create_version(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Adds a DRAFT version to a campaign. Optional: ``ruleSet``, ``calculatorType``,
+        ``calculatorParams``, ``rewardConfig``."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("createCampaignVersion", params, body))
+
+    def update_version(
+        self, version_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Changes a DRAFT version. Optional: ``ruleSet``, ``calculatorType``,
+        ``calculatorParams``, ``rewardConfig``."""
+        params = {"versionId": version_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("updateCampaignVersion", params, body))
+
+    def submit_version(self, version_id: str) -> Any:
+        """Submits a DRAFT version for approval (a different person approves it in the panel)."""
+        params = {"versionId": version_id}
+        return data_of(self._call("submitCampaignVersion", params))
+
+    def set_status(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Pauses or ends a campaign (targetStatus PAUSED or ENDED). Fields: ``targetStatus``."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("setCampaignStatus", params, body))
+
+    def update_display(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Replaces what the customer sees (displayMetadata). Fields: ``displayMetadata``."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("updateCampaignDisplay", params, body))
+
+    def update_engagement_settings(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Changes the reward type, reward options and variants. Optional: ``rewardType``,
+        ``rewardOptions``, ``variants``."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("updateCampaignEngagementSettings", params, body))
+
+    def request_sponsor_activation(self, version_id: str) -> Any:
+        """Asks the funding business to approve a business-funded campaign with a one-time code
+        (answer: masked target)."""
+        params = {"versionId": version_id}
+        return data_of(self._call("requestSponsorActivation", params))
+
+    def resend_sponsor_code(self, request_id: str) -> Any:
+        """Resends the business approval code."""
+        params = {"requestId": request_id}
+        return data_of(self._call("resendSponsorCode", params))
+
+    def confirm_sponsor_code(
+        self, request_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Confirms with the code the business received; the budget is held and the campaign goes
+        live. Fields: ``code``."""
+        params = {"requestId": request_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("confirmSponsorCode", params, body))
+
+    def cancel_sponsor_request(self, request_id: str) -> Any:
+        """Cancels a pending business approval."""
+        params = {"requestId": request_id}
+        return data_of(self._call("cancelSponsorRequest", params))
+
+    def get_sponsor_budget(self, campaign_id: str) -> Any:
+        """The budget held from the business wallet and its usage."""
+        params = {"campaignId": campaign_id}
+        return data_of(self._call("getSponsorBudget", params))
+
+    def increase_sponsor_budget(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Raises the business-funded budget to newTotalBudgetMinor. Fields:
+        ``newTotalBudgetMinor``."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("increaseSponsorBudget", params, body))
+
+    def decrease_sponsor_budget(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Lowers the business-funded budget to newTotalBudgetMinor. Fields:
+        ``newTotalBudgetMinor``."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("decreaseSponsorBudget", params, body))
+
+    def get_engagement_report(self, campaign_id: str, **filters: Any) -> Any:
+        """Engagement report of a campaign. Filters: ``from``, ``to``."""
+        params = {"campaignId": campaign_id, "query": filters}
+        return data_of(self._call("getCampaignEngagementReport", params))
 
 
 class WalletCustomerSessions(_Section):
