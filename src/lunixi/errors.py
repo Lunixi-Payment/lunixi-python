@@ -84,7 +84,9 @@ class ApiError(LunixiError):
             sent them (a field PATH, never a value), else ``None``.
             A 422 ``WALLET_BULK_INSUFFICIENT_FUNDS`` carries the amounts of
             the shortfall instead
-            (``lunixi.wallet.WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS``).
+            (``lunixi.wallet.WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS``);
+            a 409 ``WALLET_ENDUSER_EXISTS`` the ``endUserId``, ``status`` and
+            ``matchedBy`` of the end user that was found.
         reason: What the client itself recognised about the refusal, else
             ``None``. :data:`API_ERROR_REASON_FEE_REQUOTE_REQUIRED` when a
             wallet start was refused because the quoted fee is stale.

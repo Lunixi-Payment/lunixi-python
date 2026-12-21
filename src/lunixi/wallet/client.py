@@ -85,6 +85,8 @@ __all__ = [
     "WalletBulkPayouts",
     "WalletRewards",
     "WalletPromoCredits",
+    "WalletSegments",
+    "WalletLoyalty",
     "WalletReferrals",
     "WalletCoupons",
     "WalletQuests",
@@ -129,6 +131,8 @@ class WalletClient:
         self.bulk_payouts = WalletBulkPayouts(call)
         self.rewards = WalletRewards(call)
         self.promo_credits = WalletPromoCredits(call)
+        self.segments = WalletSegments(call)
+        self.loyalty = WalletLoyalty(call)
         self.referrals = WalletReferrals(call)
         self.coupons = WalletCoupons(call)
         self.quests = WalletQuests(call)
@@ -241,6 +245,39 @@ class WalletEndUsers(_Section):
         params = {"endUserId": end_user_id}
         body = merge_request(request, fields)
         return data_of(self._call("freezeEndUser", params, body, idempotency_key))
+
+    def close(
+        self,
+        end_user_id: str,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Closes the end user (optional ``reason``). Every balance must be zero (409
+        ``WALLET_BALANCE_NOT_ZERO``) and nothing may be pending (409
+        ``WALLET_ENDUSER_PENDING_OPERATIONS``); pending rewards are taken back. The idempotency
+        key is required. Returns ``endUser``."""
+        params = {"endUserId": end_user_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("closeEndUser", params, body, idempotency_key))
+
+    def reopen(
+        self,
+        end_user_id: str,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Reopens a CLOSED end user, a returning customer. Optional ``reason`` and
+        ``externalCustomerId`` (the customer's new number at your business; kept when omitted).
+        When another end user has that number the gateway answers 409 ``WALLET_ENDUSER_EXISTS``
+        with ``details`` ``{endUserId, status, matchedBy}`` (``ApiError.details``). The
+        idempotency key is required. Returns ``endUser``."""
+        params = {"endUserId": end_user_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("reopenEndUser", params, body, idempotency_key))
 
     def get_balances(self, end_user_id: str) -> Any:
         return data_of(self._call("getBalances", {"endUserId": end_user_id}))
@@ -615,9 +652,22 @@ class WalletPayments(_Section):
         items, see :data:`~lunixi.wallet.values.WALLET_BASKET_ITEM_FIELDS`). ``price``
         is the line total in minor units and the prices add up to ``amount``;
         ``orderDescription`` (at most 140 characters) is the order title the buyer sees.
+
+        Optional ``couponCode`` and ``pointsToUse`` (positive integer string) apply a
+        coupon and loyalty points at payment; the answer adds ``discountTotal``,
+        ``customerCharge`` (taken from the buyer's balance: ``buyerTotalCharge`` −
+        ``discountTotal``) and ``discounts``. The business receives the full ``amount``.
         """
         body = merge_request(request, fields)
         return data_of(self._call("requestPayment", None, body, idempotency_key))
+
+    def quote(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
+        """Coupon / points preview at payment: coupon discount, points used and their value,
+        remaining amount and the most points usable. Fields: ``amount``, ``currency``; optional
+        ``buyerWalletNo``, ``buyerPhone``, ``couponCode``, ``pointsToUse`` (omit it to read only
+        ``maxUsablePoints``). Reserves nothing; fees and tax are not part of it."""
+        body = merge_request(request, fields)
+        return data_of(self._call("quotePaymentDiscount", None, body))
 
     def approve(
         self,
@@ -640,14 +690,18 @@ class WalletPayments(_Section):
     ) -> Any:
         """Collects with the payment code the buyer shows (customer-presented).
 
-        ``basketItems`` is required, as for :meth:`request`.
+        ``basketItems`` is required, as for :meth:`request`. Optional ``couponCode``
+        applies a coupon at payment; points are chosen by the customer when creating the
+        code (``pointsToUse`` here is refused, 400 ``WALLET_POINTS_NOT_ACCEPTED``). The
+        answer carries ``discountTotal``, ``customerCharge`` and ``discounts``.
         """
         body = merge_request(request, fields)
         return data_of(self._call("collectByCode", None, body, idempotency_key))
 
     def get(self, operation_id: str) -> Any:
         """``{operation, history}``; ``operation`` carries the basket (``basketItems`` with
-        ``lineNo``, ``orderDescription``, ``basketItemCount``, ``basketDigest``)."""
+        ``lineNo``, ``orderDescription``, ``basketItemCount``, ``basketDigest``) and the
+        coupon / points discount (``discountAmount``, ``discounts``)."""
         return data_of(self._call("getPayment", {"operationId": operation_id}))
 
     def refund(
@@ -784,7 +838,8 @@ class WalletRewards(_Section):
     """Event rewards: report customer events, read the rewards they earned, export grants."""
 
     def list_event_types(self, **filters: Any) -> Page:
-        """Reward event types defined for your program. Filters: ``programId``."""
+        """Reward event types defined for your program. Filters: ``programId``, ``status``
+        (``ACTIVE``, ``DISABLED``, ``ARCHIVED``; all, archived included, when omitted)."""
         params = {"query": filters}
         return to_page(self._call("listRewardEventTypes", params))
 
@@ -849,11 +904,29 @@ class WalletRewards(_Section):
         params = {"query": filters}
         return data_of(self._call("exportRewardGrants", params))
 
+    def export_ledger(self, **filters: Any) -> Any:
+        """The unified reward ledger: every reward type (cashback, event, referral, promo credit,
+        coupon, quest, leaderboard, badge) in one stream, oldest first, as rows and nextCursor;
+        amounts are minor-unit strings. Filters: ``from``, ``to`` (window at most 366 days),
+        ``campaignId``, ``endUserId``, ``types`` (comma-separated, e.g. ``CASHBACK,BADGE``),
+        ``limit`` (1-1000), ``cursor``. Permission ``wallet:report:read``."""
+        params = {"query": filters}
+        return data_of(self._call("exportRewardLedger", params))
+
     def get_earn_opportunities(self, end_user_id: str, **filters: Any) -> Any:
         """What the end user can earn now (campaigns open to them). Filters: ``programId``,
         ``language`` (``programId`` required)."""
         params = {"endUserId": end_user_id, "query": filters}
         return data_of(self._call("getEarnOpportunities", params))
+
+    def list_history(self, end_user_id: str, **filters: Any) -> Page:
+        """The end user's reward movements (cashback, event reward, referral, promo credit,
+        coupon, quest, leaderboard), newest first. Filters: ``language``, ``limit`` (1-100),
+        ``cursor``, ``kinds`` (comma-separated, e.g. ``CASHBACK,EVENT,REFERRAL``; at most 10).
+        Items carry ``rewardKind``, ``amountMinor``, ``asset``, ``status``, ``campaignId``,
+        ``campaignName``, ``title``, ``description``. Permission ``wallet:enduser:read``."""
+        params = {"endUserId": end_user_id, "query": filters}
+        return to_page(self._call("listEndUserRewardHistory", params))
 
 
 class WalletPromoCredits(_Section):
@@ -887,6 +960,85 @@ class WalletPromoCredits(_Section):
         return data_of(self._call("reversePromoCredit", params, body))
 
 
+class WalletSegments(_Section):
+    """Customer groups (segments): list groups and members, add or remove up to 1000 customers
+    per request on a manually managed group. Permissions ``wallet:segment:read`` /
+    ``wallet:segment:write``."""
+
+    def list(self, **filters: Any) -> Page:
+        """Customer groups. Filter: ``programId``."""
+        params = {"query": filters}
+        return to_page(self._call("listSegments", params))
+
+    def list_members(self, segment_id: str, **filters: Any) -> Page:
+        """Members of a group, cursor paged. Filters: ``limit`` (1-200), ``cursor``."""
+        params = {"segmentId": segment_id, "query": filters}
+        return to_page(self._call("listSegmentMembers", params))
+
+    def add_members(
+        self,
+        segment_id: str,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Adds customers to a manually managed group. Fields: ``endUserIds`` (1-1000),
+        ``reason`` (3-400 characters). Row results ``ADDED``, ``ALREADY_MEMBER``,
+        ``NOT_FOUND``. The idempotency key is required."""
+        params = {"segmentId": segment_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("addSegmentMembers", params, body, idempotency_key))
+
+    def remove_members(
+        self,
+        segment_id: str,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Removes customers from a manually managed group. Fields: ``endUserIds`` (1-1000),
+        ``reason``. Row results ``REMOVED``, ``NOT_MEMBER``. The idempotency key is required."""
+        params = {"segmentId": segment_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("removeSegmentMembers", params, body, idempotency_key))
+
+
+class WalletLoyalty(_Section):
+    """Loyalty of an end user: points, points about to expire, tier and distance to the next
+    tier, badges, the points ledger, and converting points into balance on the customer's own
+    wallet account. Permissions ``wallet:loyalty:read`` / ``wallet:loyalty:redeem``."""
+
+    def get_summary(self, end_user_id: str, **filters: Any) -> Any:
+        """Points balance per loyalty program with the points expiring soon, tier with
+        ``nextTier``, and badges. Filters: ``loyaltyProgramId``, ``expiringWithinDays`` (1-366,
+        default 30)."""
+        params = {"endUserId": end_user_id, "query": filters}
+        return data_of(self._call("getLoyaltySummary", params))
+
+    def list_ledger(self, end_user_id: str, **filters: Any) -> Page:
+        """Points movements, newest first. Filters: ``loyaltyProgramId`` (required when there
+        are several loyalty programs), ``limit`` (1-200), ``cursor``."""
+        params = {"endUserId": end_user_id, "query": filters}
+        return to_page(self._call("listLoyaltyLedger", params))
+
+    def redeem(
+        self,
+        end_user_id: str,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Converts points into balance on the customer's own wallet account, at the program's
+        rate. Fields: ``loyaltyProgramId``, ``walletAccountId``, ``points`` (positive integer
+        string). The idempotency key is required."""
+        params = {"endUserId": end_user_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("redeemLoyaltyPoints", params, body, idempotency_key))
+
+
 class WalletReferrals(_Section):
     """Referrals (invite and earn): referral codes, invites, attaching a referee, funnel and
     lists."""
@@ -906,14 +1058,20 @@ class WalletReferrals(_Section):
         return data_of(self._call("setCustomReferralCode", params, body))
 
     def get_summary(self, end_user_id: str, **filters: Any) -> Any:
-        """The end user's referral summary (code, invites, rewards). Filters: ``language``."""
+        """The end user's referral summary (code, invites, rewards). ``rewardAvailable``: the
+        referral campaign is live and its budget is not used up. Filters: ``language``."""
         params = {"endUserId": end_user_id, "query": filters}
         return data_of(self._call("getEndUserReferral", params))
 
     def create_invite(
         self, end_user_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
     ) -> Any:
-        """Invites a phone number on behalf of the end user. Fields: ``phone``."""
+        """Invites a phone number on behalf of the end user. Fields: ``phone``; optional
+        ``sendSms`` (``True``: Lunixi sends the invite SMS with the SMS provider your business set
+        up in the panel; without one, 422 and no invite is recorded) and ``language`` (of the SMS
+        text). Returns ``invite`` and ``smsStatus`` (``None`` without ``sendSms``, else
+        ``QUEUED``; the outcome arrives as ``wallet.referral.invite_sms_sent`` /
+        ``wallet.referral.invite_sms_failed``)."""
         params = {"endUserId": end_user_id}
         body = merge_request(request, fields)
         return data_of(self._call("createReferralInvite", params, body))
@@ -1146,6 +1304,14 @@ class WalletCampaigns(_Section):
         body = merge_request(request, fields)
         return data_of(self._call("setCampaignStatus", params, body))
 
+    def resume(self, campaign_id: str) -> Any:
+        """Resumes a paused campaign on its approved version (PAUSED to ACTIVE); not a new
+        go-live, which stays four-eyes. Refused when the end date has passed (409
+        ``WALLET_CAMPAIGN_ENDS_AT_PASSED``) or the budget is used up (409
+        ``WALLET_CAMPAIGN_BUDGET_EXHAUSTED``)."""
+        params = {"campaignId": campaign_id}
+        return data_of(self._call("resumeCampaign", params))
+
     def update_display(
         self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
     ) -> Any:
@@ -1162,6 +1328,17 @@ class WalletCampaigns(_Section):
         params = {"campaignId": campaign_id}
         body = merge_request(request, fields)
         return data_of(self._call("updateCampaignEngagementSettings", params, body))
+
+    def update_coupon_payment_settings(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Turns payment-time use of a coupon campaign's coupons on or off, also on a live
+        campaign. Fields: ``usableAtPayment`` (bool); optional ``minPaymentAmountMinor``
+        (positive integer string, only when on; omitted = no minimum). Turning it on needs a
+        cash reward and a named payer account. Returns ``campaign`` and ``couponPayment``."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("updateCampaignCouponPaymentSettings", params, body))
 
     def request_sponsor_activation(self, version_id: str) -> Any:
         """Asks the funding business to approve a business-funded campaign with a one-time code
@@ -1215,6 +1392,58 @@ class WalletCampaigns(_Section):
         """Engagement report of a campaign. Filters: ``from``, ``to``."""
         params = {"campaignId": campaign_id, "query": filters}
         return data_of(self._call("getCampaignEngagementReport", params))
+
+    def request_budget_change(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Requests a new total budget for a live campaign you fund yourself (not
+        business-funded); another authorised person approves it in the panel. Fields:
+        ``newBudgetMinor`` (positive integer string, not below spent + reserved), ``reason``
+        (3-400 characters). Returns ``change``."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("requestCampaignBudgetChange", params, body))
+
+    def list_budget_changes(self, campaign_id: str, **filters: Any) -> Any:
+        """Budget change requests of a campaign and their decisions, newest first, as
+        ``changes``. Filters: ``status`` (``PENDING``, ``APPLIED``, ``REJECTED``,
+        ``CANCELLED``), ``limit`` (1-100, default 20)."""
+        params = {"campaignId": campaign_id, "query": filters}
+        return data_of(self._call("listCampaignBudgetChanges", params))
+
+    def get_announcement(self, campaign_id: str) -> Any:
+        """The campaign announcement as ``announcement`` (``None`` without one) and
+        ``editable``."""
+        params = {"campaignId": campaign_id}
+        return data_of(self._call("getCampaignAnnouncement", params))
+
+    def set_announcement(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Saves the announcement sent once when the campaign first goes live (only before
+        that). Fields: ``channels`` (1-3 of ``IN_APP``, ``EMAIL``, ``SMS``), ``audience``
+        (``CAMPAIGN_ELIGIBLE`` or ``SEGMENT``), ``segmentId`` (required with ``SEGMENT``),
+        ``title`` (1-160, one line), ``body`` (1-4000; at most 320 with ``SMS``), optional
+        ``sendAt`` (ISO 8601 with a time zone; sent at the later of first go-live and
+        ``sendAt``)."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("setCampaignAnnouncement", params, body))
+
+    def remove_announcement(self, campaign_id: str) -> Any:
+        """Removes the announcement (only before the campaign first goes live)."""
+        params = {"campaignId": campaign_id}
+        return data_of(self._call("removeCampaignAnnouncement", params))
+
+    def preview_announcement(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """How many consenting customers the announcement would reach now: ``recipients``,
+        ``byChannel``, ``scanned``, ``capped``. Same fields as :meth:`set_announcement`; saves
+        nothing."""
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("previewCampaignAnnouncement", params, body))
 
 
 class WalletCustomerSessions(_Section):

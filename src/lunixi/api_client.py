@@ -432,6 +432,8 @@ def _to_api_error(response: Any) -> ApiError:
         details = _allowed_text_details(
             body.get("details"), WALLET_BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS
         )
+    elif code == _WALLET_ENDUSER_EXISTS:
+        details = _allowed_text_details(body.get("details"), _WALLET_ENDUSER_EXISTS_DETAIL_FIELDS)
     # The gateway message is read only to classify this one refusal; it is not kept.
     gateway_message = body.get("message")
     requote = isinstance(code, str) and is_wallet_fee_requote_required(
@@ -479,6 +481,9 @@ def _safe_details(details: Any) -> Optional[Dict[str, Any]]:
 
 
 _SAFE_DETAIL_TEXT = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+# 409 WALLET_ENDUSER_EXISTS (end user create / reopen): the end user that was found.
+_WALLET_ENDUSER_EXISTS = "WALLET_ENDUSER_EXISTS"
+_WALLET_ENDUSER_EXISTS_DETAIL_FIELDS = ("endUserId", "status", "matchedBy")
 
 
 def _allowed_text_details(details: Any, keys: Any) -> Optional[Dict[str, Any]]:
