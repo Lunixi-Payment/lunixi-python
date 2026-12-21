@@ -1302,7 +1302,7 @@ WALLET_ROUTES = freeze_routes(
             "method": "GET",
             "path": "/api/v1/wallet/end-users/:endUserId/earn-opportunities",
             "idempotencyKey": False,
-            "query": ["programId", "language"],
+            "query": ["programId", "language", "merchantId"],
             "requiredQuery": ["programId"],
         },
         # The end user's reward movements, newest first, cursor paged; kinds comma-separated.
@@ -1587,7 +1587,7 @@ WALLET_ROUTES = freeze_routes(
             "method": "GET",
             "path": "/api/v1/wallet/campaigns",
             "idempotencyKey": False,
-            "query": ["programId", "kind"],
+            "query": ["programId", "kind", "merchantId"],
         },
         "createCampaign": {
             "method": "POST",
@@ -1625,6 +1625,7 @@ WALLET_ROUTES = freeze_routes(
                 "rewardType",
                 "rewardOptions",
                 "variants",
+                "ownerMerchantId",
             ],
         },
         "getCampaign": {
