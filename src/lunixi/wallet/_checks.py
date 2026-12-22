@@ -26,6 +26,7 @@ __all__ = [
     "apply_rules",
     "check_fields",
     "check_customer_contact",
+    "check_end_user_phone",
     "pick_query",
     "require_amount",
     "require_idempotency_key",
@@ -198,6 +199,22 @@ def require_end_user_ip(value: Any) -> str:
     except ValueError:
         raise ConfigurationError("end_user_ip must be an IPv4 or IPv6 address.") from None
     return text
+
+
+def check_end_user_phone(route_name: str, plain: Mapping[str, Any]) -> None:
+    """``phone`` is required for PERSONAL. A BUSINESS end user may be opened without
+    it; then ``externalCustomerId`` is required (the wallet cannot be found by phone)."""
+    phone = plain.get("phone")
+    if isinstance(phone, str) and phone.strip():
+        return
+    account_type = plain.get("accountType")
+    if account_type != WalletAccountType.BUSINESS:
+        raise ConfigurationError(f"{route_name} requires phone for accountType {account_type}.")
+    external = plain.get("externalCustomerId")
+    if not isinstance(external, str) or external.strip() == "":
+        raise ConfigurationError(
+            f"{route_name} requires externalCustomerId for a BUSINESS end user without phone."
+        )
 
 
 def check_customer_contact(route_name: str, plain: Mapping[str, Any]) -> Dict[str, str]:

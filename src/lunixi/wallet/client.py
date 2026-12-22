@@ -51,6 +51,7 @@ from ._basket import check_basket
 from ._checks import (
     apply_rules,
     check_customer_contact,
+    check_end_user_phone,
     check_fields,
     pick_query,
     require_amount,
@@ -208,7 +209,12 @@ class WalletEndUsers(_Section):
         idempotency_key: Optional[str] = None,
         **fields: Any,
     ) -> Any:
-        """Creates an end user and their default wallet (``programId``, ``accountType``, ``phone`` …)."""
+        """Creates an end user and their default wallet (``programId``, ``accountType``, ``phone`` …).
+
+        ``phone`` is required for PERSONAL. A BUSINESS end user may be opened without
+        it; then ``externalCustomerId`` is required, ``phoneMasked`` is ``None`` and
+        the wallet cannot be found by phone.
+        """
         body = merge_request(request, fields)
         return data_of(self._call("createEndUser", None, body, idempotency_key))
 
@@ -462,6 +468,36 @@ class WalletTransfers(_Section):
         params = {"operationId": operation_id}
         return data_of(self._call("completeW2W", params, body, idempotency_key))
 
+    def resend_w2w_otp(
+        self, operation_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Sends the code of a wallet-to-wallet transfer again (no Idempotency-Key).
+
+        Body: ``endUserId``; optional ``otpDestination`` (the first send's) and
+        ``locale``. Only for a transfer started with the merchant API that is still
+        waiting for the code; the channel and the destination stay as on the first
+        send. Refused before ``resendAvailableAt`` and after the most sends; the
+        previous code stops working. Answer: ``operationId``, ``otpChannel``,
+        ``destinationMasked``, ``expiresAt``, ``resendAvailableAt``.
+        """
+        params = {"operationId": operation_id}
+        return data_of(self._call("resendW2WOtp", params, merge_request(request, fields)))
+
+    def cancel_w2w(
+        self, operation_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Cancels a wallet-to-wallet transfer (no Idempotency-Key).
+
+        Body: ``endUserId``. Only for a transfer started with the merchant API that
+        is not completed (``INITIALIZED``, ``CHALLENGED``); a completed or held one is
+        refused (``WALLET_OPERATION_STATE_INVALID``). The transfer becomes ``FAILED``
+        (``failureCode`` ``WALLET_TRANSFER_CANCELLED``), the reserved limit is
+        released and ``wallet.transfer.failed`` is sent; no money moves. A repeat
+        returns the same answer: ``operationId``, ``status``, ``failureCode``.
+        """
+        params = {"operationId": operation_id}
+        return data_of(self._call("cancelW2W", params, merge_request(request, fields)))
+
     def quote_w2_iban(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
         """Quotes a transfer to an IBAN."""
         return data_of(self._call("quoteW2Iban", None, merge_request(request, fields)))
@@ -526,7 +562,11 @@ class WalletOperations(_Section):
     def list(self, **filters: Any) -> Page:
         """Filters: ``endUserId``, ``walletAccountId``, ``status``, ``operationType``,
         ``destinationWalletAccountId``, ``participantWalletAccountId`` (source OR
-        destination account, one cursor), ``limit``, ``cursor``."""
+        destination account, one cursor), ``createdFrom`` (inclusive) / ``createdTo``
+        (exclusive) ISO 8601, ``orderRefPrefix`` (case-sensitive, at most 128),
+        ``idempotencyKey`` (the exact key of the request that opened the operation;
+        an empty list: none yet, the request may still be running), ``limit``,
+        ``cursor``."""
         return to_page(self._call("listOperations", {"query": filters}))
 
     def iterate(self, **filters: Any) -> Iterator[Any]:
@@ -660,6 +700,26 @@ class WalletPayments(_Section):
         """
         body = merge_request(request, fields)
         return data_of(self._call("requestPayment", None, body, idempotency_key))
+
+    def platform_buy(
+        self,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Platform payment (``POST /payments/platform/buy``, key permission ``wallet:payment:platform``).
+
+        Asks the buyer to pay any business wallet of the program, named by the
+        business's own customer id (``businessExternalCustomerId``, required; a
+        business wallet in the buyer's program). The buyer is
+        ``buyerExternalCustomerId``, ``buyerWalletNo`` or ``buyerPhone``. Same body
+        as :meth:`request` without ``cashierRef`` (400); same answer. Approve with
+        :meth:`approve`; with this permission :meth:`refund` works only on payments
+        started here.
+        """
+        body = merge_request(request, fields)
+        return data_of(self._call("requestPlatformPayment", None, body, idempotency_key))
 
     def quote(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
         """Coupon / points preview at payment: coupon discount, points used and their value,
@@ -1664,6 +1724,8 @@ def check_body(route_name: str, route: Mapping[str, Any], body: Any) -> Dict[str
         plain[list_field] = _rows(f"{route_name}.{list_field}", nested, plain.get(list_field))
     if "customerContact" in plain:
         plain["customerContact"] = check_customer_contact(route_name, plain)
+    if route_name == "createEndUser":
+        check_end_user_phone(route_name, plain)
     if "basketItems" in (*required, *route.get("optional", ())):
         plain = check_basket(route_name, plain)
     return plain

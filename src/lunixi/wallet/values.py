@@ -770,8 +770,11 @@ WALLET_ROUTES = freeze_routes(
             "method": "POST",
             "path": "/api/v1/wallet/end-users",
             "idempotencyKey": True,
-            "required": ["programId", "accountType", "phone"],
+            "required": ["programId", "accountType"],
             "optional": [
+                # Required for PERSONAL; a BUSINESS end user without it needs
+                # ``externalCustomerId`` (it cannot be found by phone).
+                "phone",
                 "externalCustomerId",
                 "kycRef",
                 "kycLevelCache",
@@ -970,6 +973,22 @@ WALLET_ROUTES = freeze_routes(
             "required": _COMPLETE_REQUIRED,
             "optional": _COMPLETE_OPTIONAL,
         },
+        # Sends the code again: merchant-API transfers waiting for the code only; no key.
+        "resendW2WOtp": {
+            "method": "POST",
+            "path": "/api/v1/wallet/transfers/w2w/:operationId/otp/resend",
+            "idempotencyKey": False,
+            "required": ["endUserId"],
+            "optional": ["otpDestination", "locale"],
+        },
+        # Cancels a merchant-API transfer that is not completed (FAILED,
+        # WALLET_TRANSFER_CANCELLED); no key, a repeat returns the same answer.
+        "cancelW2W": {
+            "method": "POST",
+            "path": "/api/v1/wallet/transfers/w2w/:operationId/cancel",
+            "idempotencyKey": False,
+            "required": ["endUserId"],
+        },
         # Transfers to an IBAN
         "quoteW2Iban": {
             "method": "POST",
@@ -1031,6 +1050,10 @@ WALLET_ROUTES = freeze_routes(
                 "operationType",
                 "destinationWalletAccountId",
                 "participantWalletAccountId",
+                "createdFrom",
+                "createdTo",
+                "orderRefPrefix",
+                "idempotencyKey",
                 *_PAGE_QUERY,
             ],
         },
@@ -1092,6 +1115,31 @@ WALLET_ROUTES = freeze_routes(
                 "buyerPhone",
                 "orderRef",
                 "cashierRef",
+                "otpDestination",
+                "otpChannel",
+                "locale",
+                "orderDescription",
+                "couponCode",
+                "pointsToUse",
+            ],
+        },
+        # Platform payment (wallet:payment:platform): no cashierRef, no businessAccountId.
+        "requestPlatformPayment": {
+            "method": "POST",
+            "path": "/api/v1/wallet/payments/platform/buy",
+            "idempotencyKey": True,
+            "required": [
+                "amount",
+                "currency",
+                "paymentPurpose",
+                "basketItems",
+                "businessExternalCustomerId",
+            ],
+            "optional": [
+                "buyerWalletNo",
+                "buyerPhone",
+                "buyerExternalCustomerId",
+                "orderRef",
                 "otpDestination",
                 "otpChannel",
                 "locale",

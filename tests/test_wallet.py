@@ -68,6 +68,51 @@ def test_create_end_user_is_signed_and_keyed(client_factory, test_key_pair):
     assert_signed(request, test_key_pair[1])
 
 
+def test_business_end_user_without_phone_cancel_and_operation_lookup(client_factory):
+    cancelled = {
+        "operationId": OPERATION,
+        "status": "FAILED",
+        "failureCode": "WALLET_TRANSFER_CANCELLED",
+    }
+    transport, client = client_factory(
+        ok({"endUserId": END_USER}, 201), ok(cancelled), ok({"operations": [], "nextCursor": None})
+    )
+    wallet = client.wallet()
+    wallet.end_users.create(
+        program_id=PROGRAM,
+        account_type=WalletAccountType.BUSINESS,
+        external_customer_id="biz-1",
+        idempotency_key=KEY,
+    )
+    assert wallet.transfers.cancel_w2w(OPERATION, end_user_id=END_USER) == cancelled
+    wallet.operations.list(
+        createdFrom="2026-12-22T00:00:00Z",
+        orderRefPrefix="TABLE-12-",
+        idempotencyKey="ord-1",
+    )
+    create, cancel, lookup = transport.requests[-3:]
+    assert body_of(create) == {
+        "programId": PROGRAM,
+        "accountType": "BUSINESS",
+        "externalCustomerId": "biz-1",
+    }
+    assert (cancel.method, path_of(cancel)) == (
+        "POST",
+        f"/api/v1/wallet/transfers/w2w/{OPERATION}/cancel",
+    )
+    assert cancel.header("Idempotency-Key") is None
+    assert body_of(cancel) == {"endUserId": END_USER}
+    assert query_of(lookup) == {
+        "createdFrom": ["2026-12-22T00:00:00Z"],
+        "orderRefPrefix": ["TABLE-12-"],
+        "idempotencyKey": ["ord-1"],
+    }
+    with pytest.raises(ConfigurationError, match="requires externalCustomerId for a BUSINESS"):
+        wallet.end_users.create(
+            program_id=PROGRAM, account_type=WalletAccountType.BUSINESS, idempotency_key=KEY
+        )
+
+
 def test_reads_are_signed_too(client_factory, test_key_pair):
     transport, client = client_factory(ok({"ok": True}))
     client.wallet().ping()
