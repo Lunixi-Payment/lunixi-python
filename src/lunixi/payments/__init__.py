@@ -631,11 +631,23 @@ class PaymentsClient:
             idempotency_key=_key(idempotency_key),
         )
 
-    def methods(self, payment_method: Optional[str] = None) -> dict[str, Any]:
+    def methods(
+        self,
+        payment_method: Optional[str] = None,
+        *,
+        amount: Optional[str] = None,
+        currency: Optional[str] = None,
+    ) -> dict[str, Any]:
         """Same as :meth:`list_payment_methods`."""
-        return self.list_payment_methods(payment_method)
+        return self.list_payment_methods(payment_method, amount=amount, currency=currency)
 
-    def list_payment_methods(self, payment_method: Optional[str] = None) -> dict[str, Any]:
+    def list_payment_methods(
+        self,
+        payment_method: Optional[str] = None,
+        *,
+        amount: Optional[str] = None,
+        currency: Optional[str] = None,
+    ) -> dict[str, Any]:
         """The payment methods open for your account (``GET /payments/methods``, signed).
 
         For each method: ``blockName``, ``providerSelection``,
@@ -646,13 +658,21 @@ class PaymentsClient:
 
         ``payment_method`` lists that method only (``QR`` is sent as
         ``QR_CODE``); a method that is not open gives ``{"methods": []}``.
+
+        ``amount`` (the sale amount in minor units) and ``currency``, given
+        together, add ``pricing`` to a method whose fee you pass on to the
+        buyer: show ``pricing.chargeAmount`` and send ``pricing.quoteToken``
+        with ``with_method_fee_quote_token()``.
         """
-        query = (
-            None
-            if payment_method is None
-            else {"paymentMethod": normalize_payment_method(payment_method)}
-        )
-        return self._api.request("GET", _BASE + "/methods", query=query, step_up=True)
+        query: dict[str, str] = {}
+        if payment_method is not None:
+            query["paymentMethod"] = normalize_payment_method(payment_method)
+        if amount is not None and currency is not None:
+            query["amount"] = amount_minor(amount)
+            query["currency"] = currency_code(currency)
+        elif amount is not None or currency is not None:
+            raise ConfigurationError("list_payment_methods takes amount and currency together.")
+        return self._api.request("GET", _BASE + "/methods", query=query or None, step_up=True)
 
     def list_card_rewards(self, request: Mapping[str, Any]) -> dict[str, Any]:
         """List reward programmes for an order without creating a payment."""

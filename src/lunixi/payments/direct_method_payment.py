@@ -188,6 +188,18 @@ class DirectMethodPaymentRequest:
             )
         return self
 
+    def with_method_fee_quote_token(self, quote_token: str) -> DirectMethodPaymentRequest:
+        """Any method other than card: the method's ``pricing.quoteToken``.
+
+        Read it with ``list_payment_methods(amount=..., currency=...)``; it is
+        required when the method has ``pricing``. ``amount`` stays the sale
+        amount and the buyer pays ``pricing.chargeAmount``. A missing, expired
+        or outdated quote is a 409 ``payment.method_fee.*`` with the current
+        price in ``details.pricing``.
+        """
+        self._payload["methodFeeQuoteToken"] = _text(quote_token, "method_fee_quote_token")
+        return self
+
     def with_card_reward_selection(
         self, selection_id: str, amount: str
     ) -> DirectMethodPaymentRequest:
@@ -284,6 +296,8 @@ class DirectMethodPaymentRequest:
                 raise ConfigurationError(
                     f"{card_field} can only be sent with a card payment (with_card)."
                 )
+        elif "methodFeeQuoteToken" in self._payload:
+            raise ConfigurationError("methodFeeQuoteToken cannot be sent with a card payment.")
         block = dict(self._block)
         if self._payment_method == PaymentMethod.PROMISSORY_NOTE:
             if self._promissory_note_plan is not None:
@@ -375,6 +389,10 @@ def assert_direct_method_payment_payload(payload: Any) -> None:
         card_field = next((f for f in CARD_ONLY_FIELDS if _given(payload, f)), None)
         if card_field:
             raise ConfigurationError(f"{card_field} can only be sent with paymentMethod CARD.")
+    if _given(payload, "methodFeeQuoteToken"):
+        if method == PaymentMethod.CARD:
+            raise ConfigurationError("methodFeeQuoteToken cannot be sent with paymentMethod CARD.")
+        _text(payload["methodFeeQuoteToken"], "methodFeeQuoteToken")
     other_block = next(
         (f for f in METHOD_BLOCK_FIELDS if f != own_block and _given(payload, f)), None
     )

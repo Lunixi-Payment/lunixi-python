@@ -185,6 +185,7 @@ _FIELDS_WITHOUT_BLOCKS: Tuple[str, ...] = (
     "installmentQuoteToken",
     "force3D",
     "cardRewardSelection",
+    "methodFeeQuoteToken",
     "routing",
     "metadata",
 )

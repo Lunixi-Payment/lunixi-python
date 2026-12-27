@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.0 — 2026-12-27
+
+- Payment methods: a method whose commission you pass on to the buyer now carries `pricing` when you list the methods with an amount and currency. Show `pricing.chargeAmount` and start the payment with `methodFeeQuoteToken` (direct payment and non-card split legs); `amount` stays the sale amount.
+
 ## 2.18.1 — 2026-12-27
 
 - Development dependencies: `sqlparse` 0.6.1 in the development lock (security advisory). The published package and its runtime dependencies are unchanged.

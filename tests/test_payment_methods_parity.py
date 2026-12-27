@@ -1092,3 +1092,32 @@ def test_card_rewards_signed_reads(client_factory, test_key_pair):
         assert_signed(transport.last, public_key)
     with pytest.raises(ConfigurationError):
         client.payments().list_card_rewards({**body, "amount": 10000})
+
+
+# ── buyer fee of a non-card method ───────────────────────────────────────────
+
+
+def test_list_payment_methods_with_an_amount_asks_for_pricing(client_factory, test_key_pair):
+    _, public_key = test_key_pair
+    transport, client = client_factory(json_response(envelope({"methods": []})))
+    client.payments().list_payment_methods("MOBILE_BILLING", amount="100000", currency="TRY")
+    assert query_of(transport.last) == {
+        "paymentMethod": ["MOBILE_BILLING"],
+        "amount": ["100000"],
+        "currency": ["TRY"],
+    }
+    assert_signed(transport.last, public_key)
+    with pytest.raises(ConfigurationError):
+        client.payments().list_payment_methods(amount="100000")
+
+
+def test_method_fee_quote_token_is_never_sent_with_a_card():
+    def request():
+        return with_order_details(DirectMethodPaymentRequest("10000", "TRY", "order-1"), "10000")
+
+    body = request().with_method_fields("MOBILE_BILLING", None, {})
+    assert body.with_method_fee_quote_token("quote-1").to_dict()["methodFeeQuoteToken"] == "quote-1"
+    with pytest.raises(ConfigurationError):
+        request().with_method_fee_quote_token(" ")
+    with pytest.raises(ConfigurationError, match="card payment"):
+        request().with_card({"cardToken": "t"}).with_method_fee_quote_token("quote-1").to_dict()

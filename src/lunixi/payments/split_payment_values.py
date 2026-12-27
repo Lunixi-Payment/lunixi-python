@@ -178,6 +178,7 @@ SPLIT_PAYMENT_LEG_FIELDS: Tuple[str, ...] = (
     "force3D",
     "installment",
     "installmentQuoteToken",
+    "methodFeeQuoteToken",
     "routing",
 ) + SPLIT_LEG_BLOCK_FIELDS
 
@@ -208,6 +209,7 @@ SPLIT_LEG_MAX_INSTALLMENT = 36
 SPLIT_IDEMPOTENCY_KEY_MAX_LENGTH = 200
 _CARD_TOKEN_MAX_LENGTH = 256
 _QUOTE_TOKEN_MAX_LENGTH = 4096
+_METHOD_FEE_QUOTE_TOKEN_MAX_LENGTH = 2048
 _CALLBACK_URL_MAX_LENGTH = 2048
 _LIST_MAX_LIMIT = 100
 _LIST_MAX_VALUES = 20
@@ -262,6 +264,8 @@ def _assert_card_leg(leg: Mapping[str, Any], path: str) -> None:
         ):
             raise ConfigurationError("Invalid reward card leg.")
         amount_minor(reward.get("amountMinor"))
+    if _given(leg.get("methodFeeQuoteToken")):
+        raise ConfigurationError(f"{path}: methodFeeQuoteToken cannot be sent with a card leg.")
     block = next((name for name in SPLIT_LEG_BLOCK_FIELDS if _given(leg.get(name))), None)
     if block:
         raise ConfigurationError(f"{path} is a card leg and cannot carry the '{block}' block.")
@@ -300,6 +304,9 @@ def _assert_method_leg(leg: Mapping[str, Any], path: str) -> str:
     card_field = next((name for name in _SPLIT_CARD_LEG_ONLY_FIELDS if _given(leg.get(name))), None)
     if card_field:
         raise ConfigurationError(f"{path}: {card_field} can only be sent with a card leg.")
+    fee_quote = leg.get("methodFeeQuoteToken")
+    if _given(fee_quote):
+        _bounded_text(fee_quote, f"{path}.methodFeeQuoteToken", _METHOD_FEE_QUOTE_TOKEN_MAX_LENGTH)
     if _given(leg.get("installment")) and leg.get("installment") != 1:
         raise ConfigurationError(f"{path}: installment can only be sent with a card leg.")
     other = next(
