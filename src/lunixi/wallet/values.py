@@ -76,6 +76,14 @@ __all__ = [
     "WALLET_BASKET_QUANTITY_PATTERN",
     "WALLET_BASKET_VAT_RATE_PATTERN",
     "WALLET_BASKET_DETAIL_FIELDS",
+    "WalletCampaignCalculatorType",
+    "WalletCampaignApplyMode",
+    "WalletCouponRedemptionChannel",
+    "WalletPartnerCouponStatus",
+    "WalletFundingCardSetupStatus",
+    "WalletFundingCardFailureReason",
+    "WalletTopupFormMethod",
+    "WalletPriceQuoteErrorCode",
 ]
 
 
@@ -414,6 +422,117 @@ class WalletBasketErrorCode:
     TOTAL_MISMATCH = "WALLET_BASKET_TOTAL_MISMATCH"
     #: More than 200 items, or the basket is larger than 128 KB.
     TOO_LARGE = "WALLET_BASKET_TOO_LARGE"
+
+
+class WalletCampaignCalculatorType:
+    """``calculatorType`` of a campaign.
+
+    The basket calculators: ``nth_item_discount`` ``{nth 2..100, bps 1..10000,
+    repeat?, pick? CHEAPEST|MOST_EXPENSIVE, capMinor?}``, ``fixed_price``
+    ``{priceMinor, quantity 1..100, repeat?, capMinor?}``, ``bundle`` ``{trigger,
+    reward, rewardPriceMinor, maxPerBasket 1..100, capMinor?}`` (CASHBACK only).
+    """
+
+    FIXED_AMOUNT = "fixed_amount"
+    PERCENTAGE = "percentage"
+    TIERED = "tiered"
+    MULTIPLIER = "multiplier"
+    FEE_BASED = "fee_based"
+    PROGRESSIVE = "progressive"
+    NTH_ITEM_DISCOUNT = "nth_item_discount"
+    FIXED_PRICE = "fixed_price"
+    BUNDLE = "bundle"
+    ALL = (
+        FIXED_AMOUNT,
+        PERCENTAGE,
+        TIERED,
+        MULTIPLIER,
+        FEE_BASED,
+        PROGRESSIVE,
+        NTH_ITEM_DISCOUNT,
+        FIXED_PRICE,
+        BUNDLE,
+    )
+
+
+class WalletCampaignApplyMode:
+    """``applyMode`` of a campaign: ``CASHBACK`` (default, after the payment) or
+    ``INSTANT`` (at the till before the payment; ``payments.price_basket`` gives the
+    ``priceQuoteId``; cash CASHBACK campaigns with an amount / basket calculator and
+    wallet payments only)."""
+
+    CASHBACK = "CASHBACK"
+    INSTANT = "INSTANT"
+    ALL = (CASHBACK, INSTANT)
+
+
+class WalletCouponRedemptionChannel:
+    """``redemptionChannel`` of a COUPON campaign, fixed at creation: ``WALLET``
+    (default) or ``PARTNER`` (``partnerName``, at most 80, required; the partner
+    redeems with its own key)."""
+
+    WALLET = "WALLET"
+    PARTNER = "PARTNER"
+    ALL = (WALLET, PARTNER)
+
+
+class WalletPartnerCouponStatus:
+    """``coupon.status`` of the partner coupon verify / redeem answers."""
+
+    VALID = "VALID"
+    REDEEMED = "REDEEMED"
+    EXPIRED = "EXPIRED"
+    INACTIVE = "INACTIVE"
+    NOT_CLAIMED = "NOT_CLAIMED"
+    ALL = (VALID, REDEEMED, EXPIRED, INACTIVE, NOT_CLAIMED)
+
+
+class WalletFundingCardSetupStatus:
+    """``status`` of a funding card setup."""
+
+    PENDING = "PENDING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    ALL = (PENDING, COMPLETED, FAILED)
+
+
+class WalletFundingCardFailureReason:
+    """``failureReason`` of a FAILED funding card setup (``reason`` of
+    ``wallet.funding_card.failed``)."""
+
+    CARD_VERIFICATION_FAILED = "CARD_VERIFICATION_FAILED"
+    EXPIRED = "EXPIRED"
+    CARD_NOT_SAVED = "CARD_NOT_SAVED"
+    CARD_STORAGE_DISABLED = "CARD_STORAGE_DISABLED"
+    ALL = (CARD_VERIFICATION_FAILED, EXPIRED, CARD_NOT_SAVED, CARD_STORAGE_DISABLED)
+
+
+class WalletTopupFormMethod:
+    """``paymentMethods`` of a card top-up (at most 16): narrows the program's
+    top-up form setting only; a method the program does not offer is a 400."""
+
+    CARD = "CARD"
+    BANK_TRANSFER = "BANK_TRANSFER"
+    OPEN_BANKING = "OPEN_BANKING"
+    SHOPPING_LOAN = "SHOPPING_LOAN"
+    ALL = (CARD, BANK_TRANSFER, OPEN_BANKING, SHOPPING_LOAN)
+
+
+class WalletPriceQuoteErrorCode:
+    """Errors of a payment sent with ``priceQuoteId``: the quote must be paid by the
+    same customer, terminal, basket and amount, within 2 minutes, once. Price the
+    basket again on any of them."""
+
+    #: 422: the quote is not readable or not for this payment.
+    INVALID = "WALLET_PRICE_QUOTE_INVALID"
+    #: 410: the quote is older than 2 minutes.
+    EXPIRED = "WALLET_PRICE_QUOTE_EXPIRED"
+    #: 409: the quote was already used by another payment.
+    USED = "WALLET_PRICE_QUOTE_USED"
+    #: 409: the customer, terminal, basket or amount differs from the priced one.
+    MISMATCH = "WALLET_PRICE_QUOTE_MISMATCH"
+    #: 404: no such quote.
+    NOT_FOUND = "WALLET_PRICE_QUOTE_NOT_FOUND"
 
 
 #: Fields of a basket item: the card basket item plus the optional wallet fields.
@@ -870,6 +989,31 @@ WALLET_ROUTES = freeze_routes(
             "idempotencyKey": True,
             "optional": ["name", "currencies"],
         },
+        # Saved funding cards of the end user (read wallet:enduser:read, add / delete
+        # wallet:enduser:manage). The setup takes the card top-up's buyer / billing
+        # rule; the result comes as wallet.funding_card.added / .failed.
+        "startFundingCardSetup": {
+            "method": "POST",
+            "path": "/api/v1/wallet/end-users/:endUserId/funding-cards/setup",
+            "idempotencyKey": True,
+            "required": ["buyer", "billingAddress"],
+            "optional": ["returnUrl", "shippingAddress"],
+        },
+        "getFundingCardSetup": {
+            "method": "GET",
+            "path": "/api/v1/wallet/end-users/:endUserId/funding-cards/setups/:setupId",
+            "idempotencyKey": False,
+        },
+        "listFundingCards": {
+            "method": "GET",
+            "path": "/api/v1/wallet/end-users/:endUserId/funding-cards",
+            "idempotencyKey": False,
+        },
+        "deleteFundingCard": {
+            "method": "DELETE",
+            "path": "/api/v1/wallet/end-users/:endUserId/funding-cards/:cardId",
+            "idempotencyKey": False,
+        },
         # Wallets and accounts
         "createWalletAccount": {
             "method": "POST",
@@ -1083,6 +1227,7 @@ WALLET_ROUTES = freeze_routes(
                 "savedPublicCardStorageToken",
                 "returnUrl",
                 "shippingAddress",
+                "paymentMethods",
             ],
         },
         "getTopup": {
@@ -1121,6 +1266,7 @@ WALLET_ROUTES = freeze_routes(
                 "orderDescription",
                 "couponCode",
                 "pointsToUse",
+                "priceQuoteId",
             ],
         },
         # Platform payment (wallet:payment:platform): no cashierRef, no businessAccountId.
@@ -1146,6 +1292,7 @@ WALLET_ROUTES = freeze_routes(
                 "orderDescription",
                 "couponCode",
                 "pointsToUse",
+                "priceQuoteId",
             ],
         },
         # Coupon / points preview at payment: reserves nothing; fees and tax are not part of it.
@@ -1155,6 +1302,17 @@ WALLET_ROUTES = freeze_routes(
             "idempotencyKey": False,
             "required": ["amount", "currency"],
             "optional": ["buyerWalletNo", "buyerPhone", "couponCode", "pointsToUse"],
+        },
+        # Instant discount at the till before payment (applyMode INSTANT): the same
+        # basket check as a payment, no businessAccountId; the answer's quoteId
+        # (2 minutes, single use, None without a campaign) goes to the payment as
+        # priceQuoteId.
+        "priceBasket": {
+            "method": "POST",
+            "path": "/api/v1/wallet/baskets/price",
+            "idempotencyKey": False,
+            "required": ["amount", "currency", "basketItems"],
+            "optional": ["buyerWalletNo", "buyerPhone", "paymentCode", "orderDescription"],
         },
         "approvePayment": {
             "method": "POST",
@@ -1170,7 +1328,14 @@ WALLET_ROUTES = freeze_routes(
             "required": ["code", "amount", "currency", "basketItems"],
             # No pointsToUse: the customer attaches points to the payment code in the app
             # (400 WALLET_POINTS_NOT_ACCEPTED).
-            "optional": ["orderRef", "paymentPurpose", "locale", "orderDescription", "couponCode"],
+            "optional": [
+                "orderRef",
+                "paymentPurpose",
+                "locale",
+                "orderDescription",
+                "couponCode",
+                "priceQuoteId",
+            ],
         },
         "getPayment": {
             "method": "GET",
@@ -1525,6 +1690,15 @@ WALLET_ROUTES = freeze_routes(
             "required": ["programId", "endUserId"],
             "optional": ["couponCode", "qrPayload", "channel", "requestRef"],
         },
+        # "Get the code" (wallet:reward:event): the same requestRef returns the same
+        # code; none left is 409 WALLET_COUPON_OUT_OF_STOCK.
+        "claimCouponCode": {
+            "method": "POST",
+            "path": "/api/v1/wallet/campaigns/:campaignId/claim-code",
+            "idempotencyKey": False,
+            "required": ["programId", "endUserId"],
+            "optional": ["requestRef", "language"],
+        },
         "listEndUserCoupons": {
             "method": "GET",
             "path": "/api/v1/wallet/end-users/:endUserId/coupons",
@@ -1567,7 +1741,21 @@ WALLET_ROUTES = freeze_routes(
             "method": "GET",
             "path": "/api/v1/wallet/coupon-redemptions",
             "idempotencyKey": False,
-            "query": ["campaignId", "endUserId", "status", "limit"],
+            "query": ["campaignId", "endUserId", "status", "limit", "channel"],
+        },
+        # Partner coupons (a partner key, permission wallet:coupon:partner).
+        "verifyPartnerCoupon": {
+            "method": "POST",
+            "path": "/api/v1/wallet/coupons/partner/verify",
+            "idempotencyKey": False,
+            "required": ["programId", "couponCode"],
+        },
+        "redeemPartnerCoupon": {
+            "method": "POST",
+            "path": "/api/v1/wallet/coupons/partner/redeem",
+            "idempotencyKey": True,
+            "required": ["programId", "couponCode"],
+            "optional": ["partnerReference"],
         },
         # Quests.
         "listEndUserQuests": {
@@ -1629,6 +1817,8 @@ WALLET_ROUTES = freeze_routes(
                 "refereeRewardQuantity",
                 "bonusQuantity",
                 "tierEveryN",
+                "basketMatch",
+                "rewardBasketMatch",
             ],
         },
         "listCampaigns": {
@@ -1674,6 +1864,10 @@ WALLET_ROUTES = freeze_routes(
                 "rewardOptions",
                 "variants",
                 "ownerMerchantId",
+                "rewardSpendScope",
+                "applyMode",
+                "redemptionChannel",
+                "partnerName",
             ],
         },
         "getCampaign": {
@@ -1691,13 +1885,27 @@ WALLET_ROUTES = freeze_routes(
             "method": "POST",
             "path": "/api/v1/wallet/campaigns/:campaignId/versions",
             "idempotencyKey": False,
-            "optional": ["ruleSet", "calculatorType", "calculatorParams", "rewardConfig"],
+            "optional": [
+                "ruleSet",
+                "calculatorType",
+                "calculatorParams",
+                "rewardConfig",
+                "rewardSpendScope",
+                "applyMode",
+            ],
         },
         "updateCampaignVersion": {
             "method": "PATCH",
             "path": "/api/v1/wallet/campaign-versions/:versionId",
             "idempotencyKey": False,
-            "optional": ["ruleSet", "calculatorType", "calculatorParams", "rewardConfig"],
+            "optional": [
+                "ruleSet",
+                "calculatorType",
+                "calculatorParams",
+                "rewardConfig",
+                "rewardSpendScope",
+                "applyMode",
+            ],
         },
         "submitCampaignVersion": {
             "method": "POST",

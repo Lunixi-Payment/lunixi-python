@@ -195,7 +195,7 @@ def test_the_customer_session_routes_match_the_gateway_contract():
     assert list(revoke["requiredQuery"]) == ["programId", "externalCustomerId", "clientInstanceId"]
     assert "required" not in revoke, "no body"
     assert "customerContact" in WALLET_ROUTES["createEndUser"]["optional"]
-    assert len(WALLET_ROUTES) == 151
+    assert len(WALLET_ROUTES) == 159
     assert WalletCustomerSessionRevokeReason.ALL == (
         "USER_DELETED",
         "WALLET_DETACHED",
@@ -216,7 +216,7 @@ def test_the_customer_session_routes_match_the_gateway_contract():
 
 
 def test_the_portal_routes_never_take_an_end_user_id_or_an_otp_channel():
-    assert len(WALLET_PORTAL_ROUTES) == 32
+    assert len(WALLET_PORTAL_ROUTES) == 33
     for name, route in WALLET_PORTAL_ROUTES.items():
         assert route["path"].startswith("/api/portal/v1/wallet/"), name
         fields = [*route.get("required", ()), *route.get("optional", ()), *route.get("query", ())]
@@ -677,6 +677,9 @@ PORTAL_INVOCATIONS: Dict[str, Callable[[WalletPortalClient], Any]] = {
     "verifyOperationStepUp": lambda p: p.verify_operation_step_up(
         OPERATION, challenge_id=CHALLENGE, code="123456"
     ),
+    "priceQrPay": lambda p: p.price_qr_pay(
+        payload="LNX1|MERCHANT_DYNAMIC|TRY|sig", source_wallet_account_id=ACCOUNT
+    ),
     "payQr": lambda p: p.pay_qr(
         payload="LNX1|P2P_STATIC|TRY|sig",
         source_wallet_account_id=ACCOUNT,
@@ -753,6 +756,38 @@ def test_every_portal_route_is_reachable_signed_and_keyed_as_its_route_says(gate
         "the redeem key travels in the body"
     )
     assert redeem.header("Idempotency-Key") is None
+
+
+def test_price_qr_pay_is_unkeyed_and_pay_qr_carries_the_quote(gateway, test_key_pair):
+    double, client = gateway()
+    portal = client.wallet().portal(CUSTOMER_KEY, InMemoryWalletCustomerTokenStore())
+    portal.save_session(issued(1))
+    dynamic = "LNX1|MERCHANT_DYNAMIC|TRY|sig"
+    with pytest.raises(ConfigurationError, match="sourceWalletAccountId has an invalid format"):
+        portal.price_qr_pay(payload=dynamic, source_wallet_account_id="not-a-uuid")
+    with pytest.raises(ConfigurationError, match="priceQuoteId must be at most 128"):
+        portal.pay_qr(
+            payload=dynamic,
+            source_wallet_account_id=ACCOUNT,
+            price_quote_id="q" * 129,
+            idempotency_key="qr-pay-1",
+        )
+    assert double.requests == []
+    portal.price_qr_pay(payload=dynamic, source_wallet_account_id=ACCOUNT)
+    portal.pay_qr(
+        payload=dynamic,
+        source_wallet_account_id=ACCOUNT,
+        price_quote_id="q-1",
+        idempotency_key="qr-pay-1",
+    )
+    price, pay = double.requests
+    assert (price.method, path_of(price)) == ("POST", "/api/portal/v1/wallet/me/qr/pay/price")
+    assert price.header("Idempotency-Key") is None
+    assert body_of(price) == {"payload": dynamic, "sourceWalletAccountId": ACCOUNT}
+    assert_gateway_verifies(price, test_key_pair[1])
+    assert path_of(pay) == "/api/portal/v1/wallet/me/qr/pay"
+    assert pay.header("Idempotency-Key") == "qr-pay-1"
+    assert body_of(pay)["priceQuoteId"] == "q-1"
 
 
 def test_phone_verification_sends_the_optional_key_only_when_given_and_signs_an_empty_body(

@@ -259,6 +259,18 @@ class WalletPortalClient:
 
     # ── QR payment ─────────────────────────────────────────────────────────
 
+    def price_qr_pay(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
+        """Instant discount offer for a scanned merchant DYNAMIC QR (no Idempotency-Key).
+
+        Fields: ``payload`` (at most 2048), ``sourceWalletAccountId`` (uuid). A
+        printed static QR is refused. Same answer as the merchant's basket pricing:
+        ``quoteId``, ``currency``, ``amount``, ``discountTotal``, ``payableAmount``,
+        ``expiresAt``, ``discounts``. Pass ``quoteId`` to :meth:`pay_qr` as
+        ``priceQuoteId``.
+        """
+        body = merge_request(request, fields)
+        return data_of(self._send("priceQrPay", None, body))
+
     def pay_qr(
         self,
         request: Optional[Mapping[str, Any]] = None,
@@ -266,7 +278,8 @@ class WalletPortalClient:
         idempotency_key: Optional[str] = None,
         **fields: Any,
     ) -> Any:
-        """Pays a scanned QR: ``amount`` only for a static QR."""
+        """Pays a scanned QR: ``amount`` only for a static QR; optional ``locale``,
+        ``priceQuoteId`` (from :meth:`price_qr_pay`, at most 128)."""
         body = merge_request(request, fields)
         return data_of(self._send("payQr", None, body, idempotency_key))
 

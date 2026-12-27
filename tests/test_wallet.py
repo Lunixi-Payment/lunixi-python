@@ -16,7 +16,10 @@ from lunixi.wallet import (
     WalletBasketErrorCode,
     WalletBasketUnit,
     WalletBulkTargetType,
+    WalletCampaignApplyMode,
+    WalletCampaignCalculatorType,
     WalletCardFeeStatus,
+    WalletCouponRedemptionChannel,
     WalletFeeCardEntryMode,
     WalletFeeErrorCode,
     WalletFeeOperationType,
@@ -24,9 +27,13 @@ from lunixi.wallet import (
     WalletFeeReason,
     WalletFeeResultKind,
     WalletFeeSpendRegion,
+    WalletFundingCardSetupStatus,
     WalletInitiationChannel,
     WalletOperationType,
+    WalletPartnerCouponStatus,
+    WalletPriceQuoteErrorCode,
     WalletQrType,
+    WalletTopupFormMethod,
     is_wallet_fee_requote_error,
     is_wallet_fee_requote_required,
     wallet_fee_refund_movement,
@@ -645,3 +652,191 @@ def test_basket_values_follow_the_gateway(client_factory):
     with pytest.raises(ApiError) as caught:
         client.wallet().payments.request(_payment(), idempotency_key=KEY)
     assert caught.value.code == "WALLET_BASKET_TOTAL_MISMATCH"
+
+
+# --- Instant discount, funding cards, claim code, partner coupons ---------------------
+
+
+BUYER = {
+    "id": "c-1",
+    "name": "Ada",
+    "surname": "Lovelace",
+    "email": "ada@example.com",
+    "ip": "203.0.113.7",
+}
+BILLING = {
+    "contactName": "Ada Lovelace",
+    "city": "Istanbul",
+    "country": "Turkey",
+    "address": "Street 1",
+}
+
+
+def test_price_basket_is_unkeyed_checked_as_a_payment_and_the_payment_carries_the_quote(
+    client_factory,
+):
+    quote = {
+        "quoteId": "q-1",
+        "currency": "TRY",
+        "amount": "4990",
+        "discountTotal": "500",
+        "payableAmount": "4490",
+        "expiresAt": "2026-12-27T10:02:00Z",
+        "discounts": [],
+    }
+    transport, client = client_factory(ok(quote), ok({"operationId": OPERATION}, 201))
+    wallet = client.wallet()
+    with pytest.raises(ConfigurationError, match="add up to 4990, not to amount 4991"):
+        wallet.payments.price_basket(amount="4991", currency="TRY", basket_items=BASKET)
+    with pytest.raises(ConfigurationError, match="businessAccountId"):
+        wallet.payments.price_basket(
+            amount="4990", currency="TRY", basket_items=BASKET, business_account_id="b1"
+        )
+    assert transport.requests == []
+    priced = wallet.payments.price_basket(
+        amount="4990", currency="TRY", basket_items=BASKET, payment_code="123456789012"
+    )
+    wallet.payments.request(_payment(priceQuoteId=priced["quoteId"]), idempotency_key=KEY)
+    price, payment = transport.requests[-2:]
+    assert (price.method, path_of(price)) == ("POST", "/api/v1/wallet/baskets/price")
+    assert price.header("Idempotency-Key") is None
+    assert body_of(price) == {
+        "amount": "4990",
+        "currency": "TRY",
+        "basketItems": BASKET,
+        "paymentCode": "123456789012",
+    }
+    assert path_of(payment) == "/api/v1/wallet/payments/buy"
+    assert payment.header("Idempotency-Key") == KEY
+    assert body_of(payment)["priceQuoteId"] == "q-1"
+    assert WalletPriceQuoteErrorCode.EXPIRED == "WALLET_PRICE_QUOTE_EXPIRED"
+
+
+def test_funding_card_setup_read_list_and_delete(client_factory):
+    setup = {
+        "setupId": "s1",
+        "status": WalletFundingCardSetupStatus.PENDING,
+        "url": "https://pay.example/s1",
+    }
+    transport, client = client_factory(
+        ok(setup, 201),
+        ok(setup),
+        ok({"items": [], "cardStorageEnabled": True}),
+        ok({"deleted": True}),
+    )
+    end_users = client.wallet().end_users
+    with pytest.raises(ConfigurationError, match="Idempotency-Key"):
+        end_users.start_funding_card_setup(END_USER, buyer=BUYER, billing_address=BILLING)
+    with pytest.raises(ConfigurationError, match="billingAddress"):
+        end_users.start_funding_card_setup(END_USER, buyer=BUYER, idempotency_key="fc-setup-1")
+    assert transport.requests == []
+    assert (
+        end_users.start_funding_card_setup(
+            END_USER,
+            buyer=BUYER,
+            billing_address=BILLING,
+            return_url="https://shop.example/cards/done",
+            idempotency_key="fc-setup-1",
+        )
+        == setup
+    )
+    end_users.get_funding_card_setup(END_USER, "s1")
+    assert end_users.list_funding_cards(END_USER)["cardStorageEnabled"] is True
+    assert end_users.delete_funding_card(END_USER, "card-1") == {"deleted": True}
+    start, read, listing, delete = transport.requests[-4:]
+    assert (start.method, path_of(start)) == (
+        "POST",
+        f"/api/v1/wallet/end-users/{END_USER}/funding-cards/setup",
+    )
+    assert start.header("Idempotency-Key") == "fc-setup-1"
+    assert body_of(start) == {
+        "buyer": BUYER,
+        "billingAddress": BILLING,
+        "returnUrl": "https://shop.example/cards/done",
+    }
+    assert (read.method, path_of(read)) == (
+        "GET",
+        f"/api/v1/wallet/end-users/{END_USER}/funding-cards/setups/s1",
+    )
+    assert path_of(listing) == f"/api/v1/wallet/end-users/{END_USER}/funding-cards"
+    assert (delete.method, path_of(delete)) == (
+        "DELETE",
+        f"/api/v1/wallet/end-users/{END_USER}/funding-cards/card-1",
+    )
+    assert delete.header("Idempotency-Key") is None
+
+
+def test_claim_code_and_partner_coupons(client_factory):
+    transport, client = client_factory(ok(), ok(), ok(), ok({"items": []}))
+    coupons = client.wallet().coupons
+    with pytest.raises(ConfigurationError, match="Idempotency-Key"):
+        coupons.redeem_partner(program_id=PROGRAM, coupon_code="AB12CD34")
+    with pytest.raises(ConfigurationError, match="couponCode"):
+        coupons.verify_partner(program_id=PROGRAM)
+    assert transport.requests == []
+    coupons.claim_code("camp-1", program_id=PROGRAM, end_user_id=END_USER, request_ref="claim-1")
+    coupons.verify_partner(program_id=PROGRAM, coupon_code="AB12-CD34")
+    coupons.redeem_partner(
+        program_id=PROGRAM,
+        coupon_code="AB12-CD34",
+        partner_reference="pos-1",
+        idempotency_key="partner-redeem-1",
+    )
+    coupons.list_redemptions(channel="PARTNER")
+    claim, verify, redeem, listing = transport.requests[-4:]
+    assert (claim.method, path_of(claim)) == ("POST", "/api/v1/wallet/campaigns/camp-1/claim-code")
+    assert claim.header("Idempotency-Key") is None
+    assert body_of(claim) == {"programId": PROGRAM, "endUserId": END_USER, "requestRef": "claim-1"}
+    assert path_of(verify) == "/api/v1/wallet/coupons/partner/verify"
+    assert verify.header("Idempotency-Key") is None
+    assert path_of(redeem) == "/api/v1/wallet/coupons/partner/redeem"
+    assert redeem.header("Idempotency-Key") == "partner-redeem-1"
+    assert body_of(redeem)["partnerReference"] == "pos-1"
+    assert query_of(listing) == {"channel": ["PARTNER"]}
+    assert WalletPartnerCouponStatus.ALL == (
+        "VALID",
+        "REDEEMED",
+        "EXPIRED",
+        "INACTIVE",
+        "NOT_CLAIMED",
+    )
+
+
+def test_topup_payment_methods_and_campaign_apply_mode_scope_and_partner_channel(
+    client_factory,
+):
+    transport, client = client_factory(ok({}, 201), ok({}, 201), ok({}, 201))
+    wallet = client.wallet()
+    wallet.topups.start_card(
+        credit_wallet_account_id=ACCOUNT,
+        amount="10000",
+        currency="TRY",
+        buyer=BUYER,
+        billing_address=BILLING,
+        payment_methods=[WalletTopupFormMethod.CARD, WalletTopupFormMethod.BANK_TRANSFER],
+        idempotency_key=KEY,
+    )
+    wallet.campaigns.create(
+        program_id=PROGRAM,
+        name="Instant",
+        asset="TRY",
+        calculator_type=WalletCampaignCalculatorType.NTH_ITEM_DISCOUNT,
+        apply_mode=WalletCampaignApplyMode.INSTANT,
+        reward_spend_scope={"categories": ["coffee"]},
+    )
+    wallet.campaigns.create(
+        program_id=PROGRAM,
+        name="Partner",
+        asset="TRY",
+        kind="COUPON",
+        redemption_channel=WalletCouponRedemptionChannel.PARTNER,
+        partner_name="Partner Shop",
+    )
+    topup, instant, partner = transport.requests[-3:]
+    assert body_of(topup)["paymentMethods"] == ["CARD", "BANK_TRANSFER"]
+    assert body_of(instant)["calculatorType"] == "nth_item_discount"
+    assert body_of(instant)["applyMode"] == "INSTANT"
+    assert body_of(instant)["rewardSpendScope"] == {"categories": ["coffee"]}
+    assert body_of(partner)["redemptionChannel"] == "PARTNER"
+    assert body_of(partner)["partnerName"] == "Partner Shop"
+    assert len(WalletCampaignCalculatorType.ALL) == 9

@@ -230,6 +230,15 @@ WALLET_PORTAL_ROUTES = freeze_routes(
                 code=_rule(pattern=re.compile(WALLET_PORTAL_ACTION_CODE_PATTERN)),
             ),
         },
+        # Instant discount offer for a merchant DYNAMIC QR (a printed static QR is
+        # refused); the quoteId goes to payQr as priceQuoteId.
+        "priceQrPay": {
+            "method": "POST",
+            "path": f"{_BASE}/me/qr/pay/price",
+            "idempotencyKey": False,
+            "required": ["payload", "sourceWalletAccountId"],
+            "rules": _rules(payload=_text(2048), sourceWalletAccountId=_UUID),
+        },
         # Pay a scanned QR
         "payQr": {
             "method": "POST",
@@ -237,8 +246,13 @@ WALLET_PORTAL_ROUTES = freeze_routes(
             "idempotencyKey": True,
             "required": ["payload", "sourceWalletAccountId"],
             # ``amount`` only for a static QR; a dynamic QR carries its own.
-            "optional": ["amount", "locale"],
-            "rules": _rules(payload=_text(2048), sourceWalletAccountId=_UUID, locale=_text(8)),
+            "optional": ["amount", "locale", "priceQuoteId"],
+            "rules": _rules(
+                payload=_text(2048),
+                sourceWalletAccountId=_UUID,
+                locale=_text(8),
+                priceQuoteId=_text(128),
+            ),
         },
         "completeQrPay": {
             "method": "POST",

@@ -286,6 +286,10 @@ class WalletEndUsers(_Section):
         return data_of(self._call("reopenEndUser", params, body, idempotency_key))
 
     def get_balances(self, end_user_id: str) -> Any:
+        """The balances of the end user's accounts. Each balance row carries
+        ``rewardScopes`` (``[{amountMinor, categories[], merchantIds[], storeCodes[],
+        earliestExpiresAt}]``, included in ``rewardSpendableMinor``; empty: the reward
+        is spendable on any payment)."""
         return data_of(self._call("getBalances", {"endUserId": end_user_id}))
 
     def get_kyc_level(self, end_user_id: str) -> Any:
@@ -320,6 +324,49 @@ class WalletEndUsers(_Section):
         params = {"endUserId": end_user_id}
         body = merge_request(request, fields)
         return data_of(self._call("createWallet", params, body, idempotency_key))
+
+    def start_funding_card_setup(
+        self,
+        end_user_id: str,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Starts saving a funding card for the end user (permission ``wallet:enduser:manage``).
+
+        Fields: ``buyer``, ``billingAddress``; optional ``returnUrl`` (https only, at
+        most 2048, no fragment), ``shippingAddress``. Same buyer / billing rule as the
+        card top-up (a missing field is 400 ``payment.order.field_required``). The key
+        is required. Returns ``setupId``, ``endUserId``, ``status``, ``url`` (send the
+        customer there; valid 30 minutes), ``expiresAt``, ``cardId``, ``card``,
+        ``alreadySaved``, ``failureReason``, ``createdAt``, ``completedAt``. The result
+        comes as ``wallet.funding_card.added`` (``programId``, ``endUserId``,
+        ``externalCustomerId``, ``setupId``, ``cardId``, ``card``, ``alreadySaved``,
+        ``occurredAt``) or ``wallet.funding_card.failed`` (``reason``).
+        """
+        params = {"endUserId": end_user_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("startFundingCardSetup", params, body, idempotency_key))
+
+    def get_funding_card_setup(self, end_user_id: str, setup_id: str) -> Any:
+        """A funding card setup, as :meth:`start_funding_card_setup` returns it
+        (permission ``wallet:enduser:read``)."""
+        params = {"endUserId": end_user_id, "setupId": setup_id}
+        return data_of(self._call("getFundingCardSetup", params))
+
+    def list_funding_cards(self, end_user_id: str) -> Any:
+        """The end user's saved funding cards (permission ``wallet:enduser:read``):
+        ``items`` (``id``, ``name``, ``maskedNumber``, ``lastFour``, ``expireMonth``,
+        ``expireYear``, ``brand``, ``bankName``, ``createdAt``) and
+        ``cardStorageEnabled``."""
+        return data_of(self._call("listFundingCards", {"endUserId": end_user_id}))
+
+    def delete_funding_card(self, end_user_id: str, card_id: str) -> Any:
+        """Deletes a saved funding card (permission ``wallet:enduser:manage``):
+        ``{deleted: True}``."""
+        params = {"endUserId": end_user_id, "cardId": card_id}
+        return data_of(self._call("deleteFundingCard", params))
 
 
 class WalletAccounts(_Section):
@@ -592,7 +639,9 @@ class WalletTopups(_Section):
 
         Render ``checkoutFormContent`` (or follow ``redirectUrl`` /
         ``threeDsHtml``); the wallet is credited when the payment completes
-        (``wallet.topup.completed``).
+        (``wallet.topup.completed``). Optional ``paymentMethods``
+        (:class:`~lunixi.wallet.values.WalletTopupFormMethod`, at most 16) narrows
+        the program's top-up form setting only; a method it does not offer is a 400.
         """
         body = merge_request(request, fields)
         return data_of(self._call("startCardTopup", None, body, idempotency_key))
@@ -697,6 +746,10 @@ class WalletPayments(_Section):
         coupon and loyalty points at payment; the answer adds ``discountTotal``,
         ``customerCharge`` (taken from the buyer's balance: ``buyerTotalCharge`` −
         ``discountTotal``) and ``discounts``. The business receives the full ``amount``.
+
+        Optional ``priceQuoteId``: the ``quoteId`` of :meth:`price_basket` (same
+        customer, terminal, basket and amount); the instant discount is taken off
+        what the customer pays.
         """
         body = merge_request(request, fields)
         return data_of(self._call("requestPayment", None, body, idempotency_key))
@@ -714,7 +767,8 @@ class WalletPayments(_Section):
         business's own customer id (``businessExternalCustomerId``, required; a
         business wallet in the buyer's program). The buyer is
         ``buyerExternalCustomerId``, ``buyerWalletNo`` or ``buyerPhone``. Same body
-        as :meth:`request` without ``cashierRef`` (400); same answer. Approve with
+        as :meth:`request` without ``cashierRef`` (400), ``priceQuoteId`` included;
+        same answer. Approve with
         :meth:`approve`; with this permission :meth:`refund` works only on payments
         started here.
         """
@@ -728,6 +782,23 @@ class WalletPayments(_Section):
         ``maxUsablePoints``). Reserves nothing; fees and tax are not part of it."""
         body = merge_request(request, fields)
         return data_of(self._call("quotePaymentDiscount", None, body))
+
+    def price_basket(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
+        """Instant discount at the till before the payment (no Idempotency-Key).
+
+        Prices the basket with the INSTANT campaigns. Fields: ``amount``,
+        ``currency``, ``basketItems``; optional ``buyerWalletNo``, ``buyerPhone``,
+        ``paymentCode`` (only read, not used up), ``orderDescription``. The basket
+        is checked as for :meth:`request`; a ``businessAccountId`` is refused.
+        Returns ``quoteId`` (valid 2 minutes, single use; ``None`` when no campaign
+        applies), ``currency``, ``amount``, ``discountTotal``, ``payableAmount``,
+        ``expiresAt``, ``discounts`` (``[{campaignId, amount, lines: [{lineNo,
+        amount}]}]``). Send ``quoteId`` to :meth:`request`, :meth:`platform_buy` or
+        :meth:`collect` as ``priceQuoteId``; errors are
+        :class:`~lunixi.wallet.values.WalletPriceQuoteErrorCode`.
+        """
+        body = merge_request(request, fields)
+        return data_of(self._call("priceBasket", None, body))
 
     def approve(
         self,
@@ -754,6 +825,7 @@ class WalletPayments(_Section):
         applies a coupon at payment; points are chosen by the customer when creating the
         code (``pointsToUse`` here is refused, 400 ``WALLET_POINTS_NOT_ACCEPTED``). The
         answer carries ``discountTotal``, ``customerCharge`` and ``discounts``.
+        Optional ``priceQuoteId`` from :meth:`price_basket`.
         """
         body = merge_request(request, fields)
         return data_of(self._call("collectByCode", None, body, idempotency_key))
@@ -780,6 +852,13 @@ class WalletPayments(_Section):
         ``currency`` and ``orderRef`` are optional checks. The key is required
         and is the refund's identity: retry a timeout or 5xx with the same key;
         a new key is a new refund.
+
+        ``refundedAmount`` is the refund's principal (discount included);
+        ``customerRefundAmount`` is what goes back to the customer
+        (``customerCashAmount`` to the main balance + ``customerRewardAmount`` to
+        the reward balance), ``discountRefundAmount`` the share returned to the
+        discount's payer, ``totalCustomerRefunded`` the running total (minor-unit
+        strings, ``None`` for an older refund that cannot be split).
         """
         params = {"operationId": operation_id}
         body = merge_request(request, fields)
@@ -1177,7 +1256,9 @@ class WalletReferrals(_Section):
 
 
 class WalletCoupons(_Section):
-    """Coupons: redeem, the end user's coupons, campaign coupon codes and redemptions."""
+    """Coupons: redeem, "get the code", the end user's coupons, campaign coupon codes,
+    redemptions and partner coupons. Coupon and campaign reads carry
+    ``redemptionChannel`` and ``partnerName``."""
 
     def redeem(
         self,
@@ -1191,6 +1272,24 @@ class WalletCoupons(_Section):
         The idempotency key is required."""
         body = merge_request(request, fields)
         return data_of(self._call("redeemCoupon", None, body, idempotency_key))
+
+    def claim_code(
+        self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
+    ) -> Any:
+        """Claims a coupon code ("get the code") for an end user (no Idempotency-Key).
+
+        Permission ``wallet:reward:event``. Fields: ``programId``, ``endUserId``;
+        optional ``requestRef`` (at most 128 printable ASCII, no spaces; the same
+        value returns the same code),
+        ``language`` (at most 16). Returns ``coupon`` (``code``, ``campaignId``,
+        ``title``, ``description``, ``imageUrl``, ``validUntil``,
+        ``redemptionChannel``, ``partnerName``) or ``None``, and ``alreadyClaimed``.
+        No code left: 409 ``WALLET_COUPON_OUT_OF_STOCK``. A claim sends
+        ``wallet.coupon.claimed`` (without the code itself).
+        """
+        params = {"campaignId": campaign_id}
+        body = merge_request(request, fields)
+        return data_of(self._call("claimCouponCode", params, body))
 
     def list_for_end_user(self, end_user_id: str, **filters: Any) -> Page:
         """The end user's coupons. Filters: ``programId``, ``language`` (``programId`` required)."""
@@ -1241,9 +1340,42 @@ class WalletCoupons(_Section):
         return data_of(self._call("getCouponCodeQr", params))
 
     def list_redemptions(self, **filters: Any) -> Page:
-        """Coupon redemptions. Filters: ``campaignId``, ``endUserId``, ``status``, ``limit``."""
+        """Coupon redemptions. Filters: ``campaignId``, ``endUserId``, ``status``, ``limit``,
+        ``channel`` (``APP``, ``QR``, ``API``, ``PANEL``, ``PAYMENT``, ``PARTNER``)."""
         params = {"query": filters}
         return to_page(self._call("listCouponRedemptions", params))
+
+    def verify_partner(self, request: Optional[Mapping[str, Any]] = None, **fields: Any) -> Any:
+        """Checks a partner coupon (a partner key, permission ``wallet:coupon:partner``;
+        no Idempotency-Key).
+
+        Fields: ``programId``, ``couponCode`` (4-40 of ``[A-Za-z0-9 -]``; spaces and
+        dashes are dropped). Returns ``coupon`` (``couponCode``, ``campaignId``,
+        ``campaignName``, ``partnerName``, ``status``
+        (:class:`~lunixi.wallet.values.WalletPartnerCouponStatus`), ``validUntil``,
+        ``claimedAt``, ``redemptionId``, ``redeemedAt``, ``partnerReference``) or
+        ``None``.
+        """
+        body = merge_request(request, fields)
+        return data_of(self._call("verifyPartnerCoupon", None, body))
+
+    def redeem_partner(
+        self,
+        request: Optional[Mapping[str, Any]] = None,
+        *,
+        idempotency_key: Optional[str] = None,
+        **fields: Any,
+    ) -> Any:
+        """Redeems a partner coupon (a partner key, permission ``wallet:coupon:partner``).
+
+        Fields: ``programId``, ``couponCode``; optional ``partnerReference`` (at most
+        128). The key is required. Sent again with the same ``partnerReference`` it
+        returns the same redemption with ``replayed: True``; with another reference
+        409 ``WALLET_COUPON_ALREADY_REDEEMED``. Returns ``coupon`` (as
+        :meth:`verify_partner`) and ``replayed``.
+        """
+        body = merge_request(request, fields)
+        return data_of(self._call("redeemPartnerCoupon", None, body, idempotency_key))
 
 
 class WalletQuests(_Section):
@@ -1298,7 +1430,13 @@ class WalletCampaigns(_Section):
         ``templateKey``, ``programId``, ``name``, ``asset``, ``rewardQuantity``; optional
         ``eventTypeCode``, ``minAmountMinor``, ``rewardType``, ``rewardOptions``,
         ``payerType``, ``payerAccountRef``, ``totalBudgetMinor``, ``startsAt``, ``endsAt``,
-        ``displayMetadata``, ``refereeRewardQuantity``, ``bonusQuantity``, ``tierEveryN``."""
+        ``displayMetadata``, ``refereeRewardQuantity``, ``bonusQuantity``, ``tierEveryN``,
+        ``basketMatch`` (``{anyOf: {productCategory?, category1?, sku?, barcode?},
+        minLineAmount?, minQuantity?}``: NTH_ITEM_DISCOUNT, FIXED_PRICE and BUNDLE
+        templates), ``rewardBasketMatch`` (the BUNDLE reward product).
+        ``rewardQuantity`` is the bps for NTH_ITEM_DISCOUNT, the price of a group of 2
+        for FIXED_PRICE and the reward product's price for BUNDLE (``"0"``: free,
+        BUNDLE only)."""
         body = merge_request(request, fields)
         return data_of(self._call("createCampaignFromTemplate", None, body))
 
@@ -1316,7 +1454,14 @@ class WalletCampaigns(_Section):
         ``calculatorType``, ``calculatorParams``, ``kind``, ``rewardForm``,
         ``rewardTransferable``, ``rewardExpiryDays``, ``rewardConfig``, ``rewardLimits``,
         ``reviewTimeoutHours``, ``reviewTimeoutAction``, ``budgetAlertPercent``,
-        ``paidRewardOnReversal``, ``rewardType``, ``rewardOptions``, ``variants``."""
+        ``paidRewardOnReversal``, ``rewardType``, ``rewardOptions``, ``variants``,
+        ``rewardSpendScope`` (``{categories?, merchants?, storeCodes?}``, SPENDABLE
+        rewards only: the lists AND, the values in a list OR), ``applyMode``
+        (:class:`~lunixi.wallet.values.WalletCampaignApplyMode`),
+        ``redemptionChannel``
+        (:class:`~lunixi.wallet.values.WalletCouponRedemptionChannel`, COUPON only,
+        fixed at creation), ``partnerName`` (at most 80, required with PARTNER).
+        ``calculatorType``: :class:`~lunixi.wallet.values.WalletCampaignCalculatorType`."""
         body = merge_request(request, fields)
         return data_of(self._call("createCampaign", None, body))
 
@@ -1337,7 +1482,8 @@ class WalletCampaigns(_Section):
         self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
     ) -> Any:
         """Adds a DRAFT version to a campaign. Optional: ``ruleSet``, ``calculatorType``,
-        ``calculatorParams``, ``rewardConfig``."""
+        ``calculatorParams``, ``rewardConfig``, ``rewardSpendScope`` (not carried over
+        from the previous version), ``applyMode``."""
         params = {"campaignId": campaign_id}
         body = merge_request(request, fields)
         return data_of(self._call("createCampaignVersion", params, body))
@@ -1346,7 +1492,8 @@ class WalletCampaigns(_Section):
         self, version_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
     ) -> Any:
         """Changes a DRAFT version. Optional: ``ruleSet``, ``calculatorType``,
-        ``calculatorParams``, ``rewardConfig``."""
+        ``calculatorParams``, ``rewardConfig``, ``rewardSpendScope`` (left out: the
+        draft's scope stays; ``{}``: removed), ``applyMode``."""
         params = {"versionId": version_id}
         body = merge_request(request, fields)
         return data_of(self._call("updateCampaignVersion", params, body))
@@ -1375,7 +1522,12 @@ class WalletCampaigns(_Section):
     def update_display(
         self, campaign_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
     ) -> Any:
-        """Replaces what the customer sees (displayMetadata). Fields: ``displayMetadata``."""
+        """Replaces what the customer sees (displayMetadata). Fields: ``displayMetadata``.
+
+        Besides the texts: ``i18n.<lang>.terms[]`` (at most 20 x 200), ``banner``
+        (``{enabled, order, imageUrl?}``), ``actions`` (``[{type, label?, url?}]``),
+        ``locations`` (``[{name, address?}]``); 16 KB in all.
+        """
         params = {"campaignId": campaign_id}
         body = merge_request(request, fields)
         return data_of(self._call("updateCampaignDisplay", params, body))
