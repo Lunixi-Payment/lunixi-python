@@ -11,6 +11,22 @@ from tests.support.order_details import order_details
 PAGE = "https://pay.lunixi.com/payment/server-issued-page-0123456789"
 
 
+def test_token_expiry_is_read_when_the_gateway_sends_it():
+    result = IntentResult.from_response(
+        {
+            "data": {
+                "paymentId": "pi_example",
+                "token": "t",
+                "tokenExpiresAt": "2026-12-27T10:15:00.000Z",
+            }
+        }
+    )
+    assert result.token_expires_at == "2026-12-27T10:15:00.000Z"
+    assert (
+        IntentResult.from_response({"paymentId": "pi_example", "token": "t"}).token_expires_at == ""
+    )
+
+
 def test_backend_url_is_independent_of_browser_token_and_not_printed():
     result = IntentResult.from_response(
         {"data": {"paymentId": "pi_example", "token": "browser_token", "paymentPageUrl": PAGE}}

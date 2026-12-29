@@ -96,6 +96,7 @@ from .values import (
     WalletFundingCardSetupStatus,
     WalletInitiationChannel,
     WalletKycLevel,
+    WalletLoanTopupErrorCode,
     WalletOperationType,
     WalletOtpChannel,
     WalletPartnerCouponStatus,
@@ -200,5 +201,6 @@ __all__ = [
     "WalletFundingCardSetupStatus",
     "WalletFundingCardFailureReason",
     "WalletTopupFormMethod",
+    "WalletLoanTopupErrorCode",
     "WalletPriceQuoteErrorCode",
 ]

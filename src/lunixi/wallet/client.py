@@ -642,12 +642,27 @@ class WalletTopups(_Section):
         (``wallet.topup.completed``). Optional ``paymentMethods``
         (:class:`~lunixi.wallet.values.WalletTopupFormMethod`, at most 16) narrows
         the program's top-up form setting only; a method it does not offer is a 400.
+
+        Optional ``fundingCardId`` pays with a saved funding card of the credited
+        account's owner (``end_users.list_funding_cards``): not with the ``saved*``
+        fields (400 ``WALLET_VALIDATION``), the key also needs
+        ``wallet:enduser:manage`` (403), an unknown or removed card is 404
+        ``WALLET_NOT_FOUND``. Optional ``endUserId`` names the owner (another end
+        user is a 400). A new card always goes through 3-D Secure; a saved funding
+        card may be 2D when the POS limits allow it. ``force3D: true`` forces 3-D
+        Secure (``false``: 400). On the form path the answer also carries
+        ``checkoutToken`` (the form session), ``checkoutTokenExpiresAt`` (ISO-8601;
+        start a new top-up after it), ``threeDsRequired`` (true: send the card to
+        ``payments/form/3d``, false: ``payments/form/2d``) and ``cvcRequired`` (ask
+        for the CVC unless it is false).
         """
         body = merge_request(request, fields)
         return data_of(self._call("startCardTopup", None, body, idempotency_key))
 
     def get(self, operation_id: str) -> Any:
-        """``{operation, history}``."""
+        """``{operation, history}``. A refused top-up carries the bank's reason as
+        ``operation.declineCode`` (a normalized key such as ``INSUFFICIENT_FUNDS``;
+        ``None`` otherwise); ``failureCode`` stays as it was."""
         return data_of(self._call("getTopup", {"operationId": operation_id}))
 
     def refund(
@@ -673,6 +688,22 @@ class WalletTopups(_Section):
         body = merge_request(request, fields)
         return data_of(self._call("agentTopup", None, body, idempotency_key))
 
+    def get_methods(self, program_id: str) -> Any:
+        """The top-up methods of a program: ``{topupMethods, topupFormMethods}``.
+
+        ``topupMethods`` are the methods :meth:`start_method` opens
+        (``OPEN_BANKING``, ``REQUEST_TO_PAY``, ``SHOPPING_LOAN``; empty when none);
+        ``topupFormMethods`` the methods the card top-up form opens
+        (:class:`~lunixi.wallet.values.WalletTopupFormMethod`; ``["CARD"]``
+        without a setting)."""
+        return data_of(self._call("getProgramTopupMethods", {"programId": program_id}))
+
+    def list_method_banks(self, **filters: Any) -> Any:
+        """Banks the customer can choose for a method top-up:
+        ``{items: [{bankCode, bankName}]}``, empty when the program does not offer
+        the method. Filters: ``programId``, ``method`` (both required)."""
+        return data_of(self._call("listMethodTopupBanks", {"query": filters}))
+
     def start_method(
         self,
         request: Optional[Mapping[str, Any]] = None,
@@ -696,6 +727,14 @@ class WalletTopups(_Section):
         body = merge_request(request, fields)
         return data_of(self._call("startLoanTopupVerification", params, body))
 
+    def resend_loan_verification(self, operation_id: str) -> Any:
+        """Shopping-loan top-up: sends the started verification's code again (no
+        body): ``{verificationId, maskedPhone, expiresAt, resendAvailableAt}``.
+        Within 60 seconds 429 ``WALLET_OTP_COOLDOWN``
+        (``details.retryAfterSeconds``); after five codes 429
+        ``WALLET_OTP_RESEND_LIMIT``."""
+        return data_of(self._call("resendLoanTopupVerification", {"operationId": operation_id}))
+
     def get_loan_offers(
         self, operation_id: str, request: Optional[Mapping[str, Any]] = None, **fields: Any
     ) -> Any:
@@ -713,8 +752,11 @@ class WalletTopups(_Section):
         idempotency_key: Optional[str] = None,
         **fields: Any,
     ) -> Any:
-        """Shopping-loan top-up: starts the chosen offer. Fields: ``offerId``. The idempotency
-        key is required."""
+        """Shopping-loan top-up: starts the chosen offer. Fields: ``offerId``; optional
+        ``consent`` (``{textId, version, acceptedAt}``: the consent text the customer
+        accepted, ``acceptedAt`` ISO-8601 with a time zone). The idempotency key is
+        required. Errors of the loan steps:
+        :class:`~lunixi.wallet.values.WalletLoanTopupErrorCode`."""
         params = {"operationId": operation_id}
         body = merge_request(request, fields)
         return data_of(self._call("startLoanTopupOffer", params, body, idempotency_key))

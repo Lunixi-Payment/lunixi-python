@@ -535,6 +535,44 @@ class WalletPriceQuoteErrorCode:
     NOT_FOUND = "WALLET_PRICE_QUOTE_NOT_FOUND"
 
 
+class WalletLoanTopupErrorCode:
+    """Error codes of the shopping-loan top-up steps (``loan/verification``,
+    ``loan/verification/resend``, ``loan/offers``, ``loan/start``)."""
+
+    #: 422: wrong one-time code; ``details.attemptsRemaining``.
+    CODE_INVALID = "WALLET_LOAN_CODE_INVALID"
+    #: 429: too many wrong codes; start a new verification.
+    OTP_MAX_ATTEMPTS = "WALLET_OTP_MAX_ATTEMPTS"
+    #: 410: the code expired.
+    OTP_EXPIRED = "WALLET_OTP_EXPIRED"
+    #: 404: no verification for this top-up.
+    OTP_NOT_FOUND = "WALLET_OTP_NOT_FOUND"
+    #: 429: a new code is not available yet; ``details.retryAfterSeconds``.
+    OTP_COOLDOWN = "WALLET_OTP_COOLDOWN"
+    #: 429: the most codes for this top-up were sent.
+    OTP_RESEND_LIMIT = "WALLET_OTP_RESEND_LIMIT"
+    #: 422: the applicant's details were refused; ``details.field``.
+    APPLICANT_INVALID = "WALLET_LOAN_APPLICANT_INVALID"
+    #: 422: no loan offer for this customer.
+    NOT_ELIGIBLE = "WALLET_LOAN_NOT_ELIGIBLE"
+    #: 409: the top-up is not at this step.
+    OPERATION_STATE_INVALID = "WALLET_OPERATION_STATE_INVALID"
+    #: 503: the payment side is unavailable; retry later.
+    PAYMENT_UNAVAILABLE = "WALLET_PAYMENT_UNAVAILABLE"
+    ALL = (
+        CODE_INVALID,
+        OTP_MAX_ATTEMPTS,
+        OTP_EXPIRED,
+        OTP_NOT_FOUND,
+        OTP_COOLDOWN,
+        OTP_RESEND_LIMIT,
+        APPLICANT_INVALID,
+        NOT_ELIGIBLE,
+        OPERATION_STATE_INVALID,
+        PAYMENT_UNAVAILABLE,
+    )
+
+
 #: Fields of a basket item: the card basket item plus the optional wallet fields.
 #: ``price`` is the line total in minor units; the prices add up to ``amount``.
 WALLET_BASKET_ITEM_FIELDS: Mapping[str, Any] = MappingProxyType(
@@ -1228,6 +1266,9 @@ WALLET_ROUTES = freeze_routes(
                 "returnUrl",
                 "shippingAddress",
                 "paymentMethods",
+                "fundingCardId",
+                "endUserId",
+                "force3D",
             ],
         },
         "getTopup": {
@@ -2029,6 +2070,21 @@ WALLET_ROUTES = freeze_routes(
         },
         # Top-up by open banking / request-to-pay / shopping loan (``method``);
         # the loan steps follow the operation the method top-up returned.
+        # The methods a program offers: ``topupMethods`` for ``startMethodTopup``,
+        # ``topupFormMethods`` for the card top-up form.
+        "getProgramTopupMethods": {
+            "method": "GET",
+            "path": "/api/v1/wallet/programs/:programId/topup-methods",
+            "idempotencyKey": False,
+        },
+        # Banks the customer can choose for an open banking top-up.
+        "listMethodTopupBanks": {
+            "method": "GET",
+            "path": "/api/v1/wallet/topups/method/banks",
+            "idempotencyKey": False,
+            "query": ["programId", "method"],
+            "requiredQuery": ["programId", "method"],
+        },
         "startMethodTopup": {
             "method": "POST",
             "path": "/api/v1/wallet/topups/method",
@@ -2050,6 +2106,12 @@ WALLET_ROUTES = freeze_routes(
             "idempotencyKey": False,
             "required": ["identityNumber", "birthDate", "phone"],
         },
+        # A new code for the started verification (no body).
+        "resendLoanTopupVerification": {
+            "method": "POST",
+            "path": "/api/v1/wallet/topups/:operationId/loan/verification/resend",
+            "idempotencyKey": False,
+        },
         "getLoanTopupOffers": {
             "method": "POST",
             "path": "/api/v1/wallet/topups/:operationId/loan/offers",
@@ -2061,6 +2123,8 @@ WALLET_ROUTES = freeze_routes(
             "path": "/api/v1/wallet/topups/:operationId/loan/start",
             "idempotencyKey": True,
             "required": ["offerId"],
+            # ``consent``: ``{textId, version, acceptedAt}`` of the accepted consent text.
+            "optional": ["consent"],
         },
         # Merchant-vouched customer session (permission
         # ``wallet:customer-session:create``). No end-user id, identity id,

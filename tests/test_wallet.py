@@ -29,6 +29,7 @@ from lunixi.wallet import (
     WalletFeeSpendRegion,
     WalletFundingCardSetupStatus,
     WalletInitiationChannel,
+    WalletLoanTopupErrorCode,
     WalletOperationType,
     WalletPartnerCouponStatus,
     WalletPriceQuoteErrorCode,
@@ -840,3 +841,55 @@ def test_topup_payment_methods_and_campaign_apply_mode_scope_and_partner_channel
     assert body_of(partner)["redemptionChannel"] == "PARTNER"
     assert body_of(partner)["partnerName"] == "Partner Shop"
     assert len(WalletCampaignCalculatorType.ALL) == 9
+
+
+def test_topup_methods_method_banks_loan_resend_and_consent(client_factory):
+    transport, client = client_factory(*[ok({}, 200) for _ in range(5)])
+    topups = client.wallet().topups
+    consent = {
+        "textId": "loan-consent-tr",
+        "version": "2026-12-01",
+        "acceptedAt": "2026-12-27T10:15:00Z",
+    }
+    topups.get_methods(PROGRAM)
+    topups.list_method_banks(program_id=PROGRAM, method="OPEN_BANKING")
+    topups.resend_loan_verification(OPERATION)
+    topups.start_loan(OPERATION, offer_id="offer-1", consent=consent, idempotency_key=KEY)
+    topups.start_card(
+        credit_wallet_account_id=ACCOUNT,
+        amount="10000",
+        currency="TRY",
+        buyer=BUYER,
+        billing_address=BILLING,
+        funding_card_id="fc-1",
+        end_user_id="eu-1",
+        idempotency_key=KEY,
+    )
+    methods, banks, resend, start, card = transport.requests[-5:]
+    assert methods.method == "GET"
+    assert path_of(methods) == f"/api/v1/wallet/programs/{PROGRAM}/topup-methods"
+    assert banks.method == "GET"
+    assert path_of(banks) == "/api/v1/wallet/topups/method/banks"
+    assert query_of(banks) == {"programId": [PROGRAM], "method": ["OPEN_BANKING"]}
+    assert resend.method == "POST"
+    assert path_of(resend) == f"/api/v1/wallet/topups/{OPERATION}/loan/verification/resend"
+    assert "Idempotency-Key" not in resend.headers
+    assert body_of(start) == {"offerId": "offer-1", "consent": consent}
+    assert body_of(card)["fundingCardId"] == "fc-1"
+    assert body_of(card)["endUserId"] == "eu-1"
+    sent = len(transport.requests)
+    with pytest.raises(ConfigurationError):
+        topups.list_method_banks(program_id=PROGRAM)
+    assert len(transport.requests) == sent
+    assert WalletLoanTopupErrorCode.ALL == (
+        "WALLET_LOAN_CODE_INVALID",
+        "WALLET_OTP_MAX_ATTEMPTS",
+        "WALLET_OTP_EXPIRED",
+        "WALLET_OTP_NOT_FOUND",
+        "WALLET_OTP_COOLDOWN",
+        "WALLET_OTP_RESEND_LIMIT",
+        "WALLET_LOAN_APPLICANT_INVALID",
+        "WALLET_LOAN_NOT_ELIGIBLE",
+        "WALLET_OPERATION_STATE_INVALID",
+        "WALLET_PAYMENT_UNAVAILABLE",
+    )

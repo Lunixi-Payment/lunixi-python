@@ -399,6 +399,8 @@ class IntentResult:
     payment_id: str
     token: str = field(repr=False)
     payment_page_url: str = field(default="", repr=False)
+    #: When ``token`` expires (ISO-8601), when the gateway sends it; ``""`` otherwise.
+    token_expires_at: str = ""
 
     def __post_init__(self) -> None:
         if self.payment_page_url != "":
@@ -430,7 +432,13 @@ class IntentResult:
         ):
             raise ApiError("Intent response is uncertain.")
         identifier(payment)
-        return cls(payment, value["token"], value.get("paymentPageUrl", ""))
+        expires = value.get("tokenExpiresAt")
+        return cls(
+            payment,
+            value["token"],
+            value.get("paymentPageUrl", ""),
+            expires if isinstance(expires, str) else "",
+        )
 
     @property
     def hosted_url(self) -> str:
